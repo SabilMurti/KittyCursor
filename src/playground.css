@@ -362,8 +362,7 @@ body.pg-body {
 }
 
 .pg-seg {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
   gap: 3px;
   padding: 2px;
   border-radius: 8px;
@@ -371,6 +370,8 @@ body.pg-body {
 }
 
 .pg-seg button {
+  flex: 1 1 0;
+  min-width: 0;
   padding: 5px 4px;
   border: 0;
   border-radius: 6px;

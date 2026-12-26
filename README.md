@@ -14,8 +14,8 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
 - **True 360° Procedural Skeletal Cat:** Smooth, continuous angle tracking with spring follow, turn banking, vertical pitch, and custom toon/cel-shaded GLSL shader with `fwidth()` anti-aliased stripes and die-cut sticker outline.
 - **Snappy Cartoon Animations:** Idle breathing, trot, gallop, left/right/double paw downward slam, directional scroll moves (`scroll_scratch` & `scroll_tail_whip`), drag play-bow, belly-rub petting roll (`purr_turn`), dizzy flop (`spin_fall`), loading spinner, meow, stretch, sit, lie down, sleep, and wake up.
 - **Minimalist Effects & Web Audio SFX:** Airy hairline impact ticks spaced cleanly outside the paw tip (`Minimal | Soft | Off`), synthesized meow/purr/slap/swipe sounds, plus **custom audio upload** (`.wav`, `.mp3`, `.ogg`, `.m4a`, up to 2 MB, magic-byte validated).
-- **Fluffy Fur Styles (`Smooth | Fluffy | Plush`):** Choose between crisp flat 2D cel shading, zero-cost hand-drawn fluffy fur tufts with scalloped sticker edges, or 4 lightweight GPU-skinned plush velvet shell layers.
-- **Typing Rhythm, Window Perching & Music Beat Bounce:** Privacy-safe bongo-style paw tapping as you type (**zero keylogging**), automatic idle trotting onto the active window title bar, and gentle audio-peak head/ear bounce via Windows Core Audio `IAudioMeterInformation` (no recording).
+- **Real 3D Fluffy Model (`Fluffy 3D | Classic`):** Switch live between the sleek classic cat (`cat_cursor_hq.glb`) and a high-poly Blender-sculpted fluffy kitten (`cat_cursor_fluffy.glb` — layered cheek ruffs, forehead ahoge tuft, cream cloud chest mane, inner-ear wisps, and lush plume tail), both rendered with the crisp flat 2D cel shader and die-cut sticker outline.
+- **Typing Rhythm, Window Perching & Music Beat Bounce:** Privacy-safe bongo-style paw tapping with rhythmic blinking & brief `^ ^` squints as you type (**zero keylogging**), automatic idle trotting onto the active window title bar, and gentle audio-peak head/ear bounce via Windows Core Audio `IAudioMeterInformation` (no recording).
 - **Customization & Accessories:** 6 fur presets (`Orange`, `Tuxedo`, `Cream`, `Calico`, `Gray`, `White`) + custom fur/stripe color pickers, 3D mini accessories (`Bow`, `Hat`, `Glasses`, `Collar`), and sticker outline toggle (`Thick | Thin | None`).
 - **Desktop Toys & Reminders:** Interactive bouncing **Yarn Ball** or **Mouse** toy that reacts when the cat bats near it, plus an optional **Pomodoro / break reminder** (`5–90 min`) with chime, meow, and stretch animation.
 - **Windows Integration & Safety:**
@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.3.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.3.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -103,7 +103,9 @@ npx tauri build
 ## Architecture
 
 ```text
-├── public/models/cat_cursor_hq.glb    # Custom rigged 3D cat model
+├── public/models/
+│   ├── cat_cursor_hq.glb              # Classic rigged 3D cat model
+│   └── cat_cursor_fluffy.glb          # High-poly Blender-sculpted fluffy 3D cat model
 ├── src/
 │   ├── components/
 │   │   ├── CatCursorStage.tsx         # Pure Three.js + DOM engine (shared by desktop & web)

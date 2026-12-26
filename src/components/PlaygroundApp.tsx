@@ -55,10 +55,9 @@ const THEME_LABELS: Record<Exclude<FurTheme, 'custom'>, string> = {
   gray: 'Gray',
   white: 'White',
 };
-const FUR_STYLE_OPTS: Array<{ id: FurStyle; label: string }> = [
-  { id: 'smooth', label: 'Smooth' },
-  { id: 'fluffy', label: 'Fluffy' },
-  { id: 'plush', label: 'Plush' },
+const MODEL_OPTS: Array<{ id: FurStyle; label: string }> = [
+  { id: 'fluffy', label: 'Fluffy 3D' },
+  { id: 'smooth', label: 'Classic' },
 ];
 const ACCESSORY_OPTS: Array<{ id: AccessoryType; label: string }> = [
   { id: 'none', label: 'None' },
@@ -325,13 +324,13 @@ export const PlaygroundApp: React.FC = () => {
           </div>
 
           <div className="pg-section">
-            <span className="pg-label">Fur Texture</span>
+            <span className="pg-label">3D Model</span>
             <div className="pg-seg">
-              {FUR_STYLE_OPTS.map((o) => (
+              {MODEL_OPTS.map((o) => (
                 <button
                   key={o.id}
                   type="button"
-                  className={settings.furStyle === o.id ? 'is-active' : ''}
+                  className={(settings.furStyle === 'smooth' ? 'smooth' : 'fluffy') === o.id ? 'is-active' : ''}
                   onClick={() => patch({ furStyle: o.id })}
                 >
                   {o.label}

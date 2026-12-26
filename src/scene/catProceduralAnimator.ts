@@ -28,6 +28,9 @@ export interface ProceduralInput {
   velY: number;
   typingTap?: number;    // 0..1 decaying bongo-style typing pulse
   typingSide?: number;   // -1 left paw, +1 right paw
+  typingBlink?: number;  // 0..1 crisp cute blink pulse triggered on keystrokes
+  typingHold?: number;   // 0..1 lingers ~0.85s while actively typing
+  typingHappy?: boolean; // brief ^_^ happy squint during sustained typing bursts
   beatBounce?: number;   // 0..1 audio peak bounce from system output meter
   hoverInteractive: boolean;
   reducedMotion: boolean;
@@ -230,6 +233,9 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       const { dt, elapsed, state, stateTime, speed, velX, hoverInteractive, reducedMotion } = input;
       const typingTap = input.typingTap ?? 0;
       const typingSide = input.typingSide ?? -1;
+      const typingBlink = input.typingBlink ?? 0;
+      const typingHold = input.typingHold ?? 0;
+      const typingHappy = input.typingHappy ?? false;
       const beatBounce = input.beatBounce ?? 0;
       clearTargets();
 
@@ -785,24 +791,42 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         dampRate = 8;
       }
 
-      // Subtle rhythmic typing bongo-paw tap & music beat head/ear groove (zero state interruption!)
-      if (!reducedMotion && (typingTap > 0.02 || beatBounce > 0.02)) {
+      // Cute rhythmic typing reaction: crisp blink + ^_^ burst + gentle bongo paw, ear flick & tail sway
+      if (!reducedMotion && (typingTap > 0.02 || typingHold > 0.02 || typingBlink > 0.02 || beatBounce > 0.02)) {
+        const isQuietPose = state === 'idle' || state === 'sit' || state === 'lie_down';
+        if (typingBlink > 0.02 && isQuietPose) {
+          const typeBlinkOpen = 1.0 - 0.88 * Math.sin(clamp(typingBlink, 0, 1) * Math.PI);
+          const eyeL = targets.get('Eye_L');
+          const eyeR = targets.get('Eye_R');
+          if (eyeL) eyeL.sy = Math.min(eyeL.sy, clamp(typeBlinkOpen, 0.14, 1.0));
+          if (eyeR) eyeR.sy = Math.min(eyeR.sy, clamp(typeBlinkOpen, 0.14, 1.0));
+        }
+        if (typingHappy && isQuietPose) {
+          eyeMood = 'happy';
+        }
         const tapSide = typingSide < 0 ? 'FL_Up_L' : 'FL_Up_R';
         const tapT = targets.get(tapSide);
-        if (tapT && typingTap > 0.02 && (state === 'idle' || state === 'sit' || state === 'lie_down')) {
-          tapT.rx -= typingTap * 0.72;
+        if (tapT && typingTap > 0.02 && isQuietPose) {
+          tapT.rx -= typingTap * 0.62;
         }
         const headT = targets.get('Head');
         if (headT) {
-          headT.rx += beatBounce * 0.16 + typingTap * 0.10;
-          headT.rz += (typingSide * typingTap * 0.08) + Math.sin(elapsed * 8.5) * beatBounce * 0.09;
+          headT.rx += beatBounce * 0.16 + typingTap * 0.12 + typingHold * 0.05;
+          headT.rz += (typingSide * typingTap * 0.10) + Math.sin(elapsed * 8.5) * beatBounce * 0.09;
         }
         const earL = targets.get('Ear_L');
         const earR = targets.get('Ear_R');
-        if (earL) earL.rx -= beatBounce * 0.24 + typingTap * 0.12;
-        if (earR) earR.rx -= beatBounce * 0.24 + typingTap * 0.12;
+        if (earL) earL.rx -= beatBounce * 0.24 + typingTap * (typingSide < 0 ? 0.20 : 0.07);
+        if (earR) earR.rx -= beatBounce * 0.24 + typingTap * (typingSide > 0 ? 0.20 : 0.07);
+        if (typingHold > 0.02 && isQuietPose) {
+          const sway = Math.sin(elapsed * 6.2) * 0.16 * typingHold;
+          const tail1 = targets.get('Tail_01');
+          const tail3 = targets.get('Tail_03');
+          if (tail1) tail1.rz += sway;
+          if (tail3) tail3.rz += sway * 1.1;
+        }
         hipsOffset.y += beatBounce * 0.045;
-        targetSquash -= beatBounce * 0.06 + typingTap * 0.03;
+        targetSquash -= beatBounce * 0.06 + typingTap * 0.035;
       }
 
       // Allow deeper squash/stretch for super snappy anime paw slams!

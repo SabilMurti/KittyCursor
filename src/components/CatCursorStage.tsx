@@ -8,7 +8,6 @@ import {
   createAnimeCatMaterial,
   createBlobShadowTexture,
   createColoredSkeletonLines,
-  createPlushShellMaterial,
   createStickerHullMaterial,
   shortestAngleDiff,
 } from '../scene/catMaterials';
@@ -157,8 +156,6 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let animeMatRef: THREE.ShaderMaterial | null = null;
       let hullMatRef: THREE.ShaderMaterial | null = null;
       const hullMeshes: THREE.Object3D[] = [];
-      const plushMeshes: THREE.Object3D[] = [];
-      const plushMats: THREE.ShaderMaterial[] = [];
       let eyeRingMatRef: THREE.MeshBasicMaterial | null = null;
       let pupilMatRef: THREE.MeshBasicMaterial | null = null;
       let noseMatRef: THREE.MeshBasicMaterial | null = null;
@@ -219,6 +216,12 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let toastTimer = 0;
       let typingTap = 0;
       let typingSide = -1;
+      let typingHold = 0;
+      let typingBlinkPulse = 0;
+      let typingHappyUntil = 0;
+      let lastTypingBlinkAt = 0;
+      let typingCount = 0;
+      let lastTypeEventAt = 0;
       let perchTarget: PerchTarget | null = null;
       let audioPeak = 0;
       let smoothPeak = 0;
@@ -241,8 +244,6 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           animeMatRef.uniforms.uBlush.value.set(p.blush);
           animeMatRef.uniforms.uMouth.value.set(p.mouth);
           animeMatRef.uniforms.uStripeStrength.value = p.showStripes;
-          animeMatRef.uniforms.uFurStyle.value =
-            settings.furStyle === 'plush' ? 2.0 : settings.furStyle === 'fluffy' ? 1.0 : 0.0;
         }
         if (eyeRingMatRef) eyeRingMatRef.color.set(p.eyeRing);
         if (pupilMatRef) pupilMatRef.color.set(p.pupil);
@@ -250,18 +251,197 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (hullMatRef) {
           hullMatRef.uniforms.uThickness.value = OUTLINE_THICKNESS[settings.outlineStyle] ?? 0.044;
           hullMatRef.uniforms.uColor.value.set(p.outline);
-          hullMatRef.uniforms.uFluffiness.value =
-            settings.furStyle === 'plush' ? 1.15 : settings.furStyle === 'fluffy' ? 0.85 : 0.0;
           const visible = settings.outlineStyle !== 'none';
           for (const h of hullMeshes) h.visible = visible;
         }
-        const showPlush = settings.furStyle === 'plush' && settings.gpuMode !== 'eco';
-        for (const pm of plushMeshes) pm.visible = showPlush;
-        for (const mat of plushMats) {
-          mat.uniforms.uFurColor.value.set(p.fur);
-          mat.uniforms.uTipColor.value.set(p.cream);
-        }
         accessoryCtrl?.setAccessory(settings.accessory);
+      };
+
+      let currentModelVariant: 'classic' | 'fluffy' | null = null;
+      let modelLoadSeq = 0;
+
+      const modelVariantFor = (furStyle: CatSettings['furStyle']): 'classic' | 'fluffy' =>
+        furStyle === 'smooth' ? 'classic' : 'fluffy';
+
+      const loader = new GLTFLoader();
+      const loadCatModel = (variant: 'classic' | 'fluffy') => {
+        if (currentModelVariant === variant) return;
+        currentModelVariant = variant;
+        const seq = ++modelLoadSeq;
+        const fileName = variant === 'fluffy' ? 'cat_cursor_fluffy.glb' : 'cat_cursor_hq.glb';
+        const modelUrl = `${import.meta.env.BASE_URL}models/${fileName}`;
+
+        loader.load(
+          modelUrl,
+          (gltf) => {
+            if (disposed || seq !== modelLoadSeq) {
+              gltf.scene.traverse((o) => {
+                if (o instanceof THREE.Mesh) o.geometry?.dispose();
+              });
+              return;
+            }
+
+            // Dispose previous model cleanly (zero GPU/RAM leak on live toggle!)
+            if (accessoryCtrl) {
+              accessoryCtrl.dispose();
+              accessoryCtrl = null;
+            }
+            if (boneViz) {
+              scene.remove(boneViz.group);
+              boneViz.dispose();
+              boneViz = null;
+            }
+            if (glbGroup) {
+              catRoot.remove(glbGroup);
+              glbGroup.traverse((o) => {
+                if (o instanceof THREE.Mesh) o.geometry?.dispose();
+              });
+              glbGroup = null;
+            }
+            hullMeshes.length = 0;
+            normalEyeMeshes.length = 0;
+            happyEyeMeshes.length = 0;
+            sleepEyeMeshes.length = 0;
+            dizzyEyeMeshes.length = 0;
+
+            const root = gltf.scene;
+            const p = resolvePalette(settings);
+
+            if (!animeMatRef) {
+              animeMatRef = createAnimeCatMaterial(settings);
+              hullMatRef = createStickerHullMaterial(OUTLINE_THICKNESS[settings.outlineStyle] ?? 0.044);
+              eyeRingMatRef = new THREE.MeshBasicMaterial({ color: p.eyeRing, toneMapped: false });
+              pupilMatRef = new THREE.MeshBasicMaterial({ color: p.pupil, toneMapped: false });
+              noseMatRef = new THREE.MeshBasicMaterial({ color: p.nose, toneMapped: false });
+              extraDisposables.push(animeMatRef, hullMatRef, eyeRingMatRef, pupilMatRef, noseMatRef);
+            }
+            const sparkMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', toneMapped: false });
+            const pupilGeo = new THREE.SphereGeometry(0.056, 16, 12);
+            const sparkGeo = new THREE.SphereGeometry(0.019, 10, 8);
+            const sparkSmallGeo = new THREE.SphereGeometry(0.009, 8, 6);
+            const noseGeo = new THREE.SphereGeometry(0.025, 14, 10);
+            const arcGeo = new THREE.TorusGeometry(0.036, 0.011, 8, 16, Math.PI);
+            const dizzyBarGeo = new THREE.BoxGeometry(0.072, 0.014, 0.018);
+            extraDisposables.push(sparkMat, pupilGeo, sparkGeo, sparkSmallGeo, noseGeo, arcGeo, dizzyBarGeo);
+
+            const animeMat = animeMatRef;
+            const hullMat = hullMatRef!;
+            const eyeRingMat = eyeRingMatRef!;
+            const pupilMat = pupilMatRef!;
+            const noseMat = noseMatRef!;
+
+            const skinnedMeshesToHull: THREE.SkinnedMesh[] = [];
+            const eyeBones: THREE.Bone[] = [];
+            let headBone: THREE.Bone | null = null;
+            let spineBone: THREE.Bone | null = null;
+            root.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) {
+                obj.frustumCulled = false;
+                const nm = obj.name.toLowerCase();
+                if (nm.includes('eyering') || nm.includes('eye')) {
+                  obj.material = eyeRingMat;
+                  obj.renderOrder = 2;
+                } else {
+                  obj.material = animeMat;
+                  obj.renderOrder = 1;
+                  if (obj instanceof THREE.SkinnedMesh) skinnedMeshesToHull.push(obj);
+                }
+              }
+              if (obj instanceof THREE.Bone) {
+                if (obj.name === 'Eye_L' || obj.name === 'Eye_R') eyeBones.push(obj);
+                if (obj.name === 'Head') headBone = obj;
+                if (obj.name === 'Spine_02') spineBone = obj;
+              }
+            });
+
+            root.updateMatrixWorld(true);
+            for (const eb of eyeBones) {
+              eb.scale.multiplyScalar(1.16);
+              const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+              pupil.scale.set(0.98, 0.74, 1.1);
+              pupil.position.set(0, 0.012, 0);
+              pupil.renderOrder = 3;
+              eb.add(pupil);
+
+              const sp = new THREE.Mesh(sparkGeo, sparkMat);
+              sp.scale.setScalar(1.26);
+              sp.position.set(eb.name === 'Eye_L' ? -0.017 : 0.017, 0.056, 0.023);
+              sp.renderOrder = 4;
+              eb.add(sp);
+
+              const sp2 = new THREE.Mesh(sparkSmallGeo, sparkMat);
+              sp2.position.set(eb.name === 'Eye_L' ? 0.016 : -0.016, 0.055, -0.021);
+              sp2.renderOrder = 4;
+              eb.add(sp2);
+              normalEyeMeshes.push(pupil, sp, sp2);
+
+              const happyArc = new THREE.Mesh(arcGeo, pupilMat);
+              happyArc.position.set(0, 0.056, -0.01);
+              happyArc.rotation.set(Math.PI / 2, 0, 0);
+              happyArc.visible = false;
+              happyArc.renderOrder = 4;
+              eb.add(happyArc);
+              happyEyeMeshes.push(happyArc);
+
+              const sleepArc = new THREE.Mesh(arcGeo, pupilMat);
+              sleepArc.position.set(0, 0.056, 0.012);
+              sleepArc.rotation.set(Math.PI / 2, Math.PI, 0);
+              sleepArc.visible = false;
+              sleepArc.renderOrder = 4;
+              eb.add(sleepArc);
+              sleepEyeMeshes.push(sleepArc);
+
+              const dizzyGrp = new THREE.Group();
+              dizzyGrp.position.set(0, 0.058, 0);
+              const barA = new THREE.Mesh(dizzyBarGeo, pupilMat);
+              barA.rotation.y = Math.PI / 4;
+              barA.renderOrder = 4;
+              const barB = new THREE.Mesh(dizzyBarGeo, pupilMat);
+              barB.rotation.y = -Math.PI / 4;
+              barB.renderOrder = 4;
+              dizzyGrp.add(barA, barB);
+              dizzyGrp.visible = false;
+              eb.add(dizzyGrp);
+              dizzyEyeMeshes.push(dizzyGrp);
+            }
+
+            if (headBone) {
+              const noseLocal = (headBone as THREE.Bone).worldToLocal(new THREE.Vector3(0, 0.518, 0.456));
+              const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+              noseMesh.position.copy(noseLocal);
+              noseMesh.scale.set(1.22, 0.78, 0.62);
+              noseMesh.renderOrder = 3;
+              (headBone as THREE.Bone).add(noseMesh);
+            }
+
+            for (const sm of skinnedMeshesToHull) {
+              const hull = new THREE.SkinnedMesh(sm.geometry, hullMat);
+              hull.bind(sm.skeleton, sm.bindMatrix);
+              hull.frustumCulled = false;
+              hull.renderOrder = -1;
+              hull.visible = settings.outlineStyle !== 'none';
+              hullMeshes.push(hull);
+              sm.parent?.add(hull);
+            }
+
+            accessoryCtrl = createCatAccessories(headBone, spineBone);
+            accessoryCtrl.setAccessory(settings.accessory);
+
+            glbGroup = root;
+            catRoot.remove(fallbackRig.group);
+            catRoot.add(root);
+
+            boneViz = createColoredSkeletonLines(root);
+            boneViz.group.visible = settings.showBones;
+            scene.add(boneViz.group);
+
+            proceduralAnimator = createProceduralCatAnimator(root);
+            glbLoaded = true;
+            applyThemeColors();
+          },
+          undefined,
+          (err) => console.error(`[CatCursorStage] Failed loading ${fileName}:`, err)
+        );
       };
 
       const applyVisualSettings = () => {
@@ -282,167 +462,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           toyEl.classList.toggle('is-yarn', settings.toyMode === 'yarn');
           toyEl.classList.toggle('is-mouse', settings.toyMode === 'mouse');
         }
+        loadCatModel(modelVariantFor(settings.furStyle));
         applyThemeColors();
       };
       applyVisualSettings();
-
-      const modelUrl = `${import.meta.env.BASE_URL}models/cat_cursor_hq.glb`;
-      const loader = new GLTFLoader();
-      loader.load(
-        modelUrl,
-        (gltf) => {
-          if (disposed) return;
-          const root = gltf.scene;
-          const animeMat = createAnimeCatMaterial(settings);
-          const hullMat = createStickerHullMaterial(OUTLINE_THICKNESS[settings.outlineStyle] ?? 0.044);
-          const p = resolvePalette(settings);
-          const eyeRingMat = new THREE.MeshBasicMaterial({ color: p.eyeRing, toneMapped: false });
-          const pupilMat = new THREE.MeshBasicMaterial({ color: p.pupil, toneMapped: false });
-          const sparkMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', toneMapped: false });
-          const noseMat = new THREE.MeshBasicMaterial({ color: p.nose, toneMapped: false });
-          const pupilGeo = new THREE.SphereGeometry(0.056, 16, 12);
-          const sparkGeo = new THREE.SphereGeometry(0.019, 10, 8);
-          const sparkSmallGeo = new THREE.SphereGeometry(0.009, 8, 6);
-          const noseGeo = new THREE.SphereGeometry(0.025, 14, 10);
-
-          animeMatRef = animeMat;
-          hullMatRef = hullMat;
-          eyeRingMatRef = eyeRingMat;
-          pupilMatRef = pupilMat;
-          noseMatRef = noseMat;
-          extraDisposables.push(animeMat, hullMat, eyeRingMat, pupilMat, sparkMat, noseMat, pupilGeo, sparkGeo, sparkSmallGeo, noseGeo);
-
-          const skinnedMeshesToHull: THREE.SkinnedMesh[] = [];
-          const eyeBones: THREE.Bone[] = [];
-          let headBone: THREE.Bone | null = null;
-          let spineBone: THREE.Bone | null = null;
-          root.traverse((obj) => {
-            if (obj instanceof THREE.Mesh) {
-              obj.frustumCulled = false;
-              const nm = obj.name.toLowerCase();
-              if (nm.includes('eyering') || nm.includes('eye')) {
-                obj.material = eyeRingMat;
-                obj.renderOrder = 2;
-              } else {
-                obj.material = animeMat;
-                obj.renderOrder = 1;
-                if (obj instanceof THREE.SkinnedMesh) skinnedMeshesToHull.push(obj);
-              }
-            }
-            if (obj instanceof THREE.Bone) {
-              if (obj.name === 'Eye_L' || obj.name === 'Eye_R') eyeBones.push(obj);
-              if (obj.name === 'Head') headBone = obj;
-              if (obj.name === 'Spine_02') spineBone = obj;
-            }
-          });
-
-          root.updateMatrixWorld(true);
-          const arcGeo = new THREE.TorusGeometry(0.036, 0.011, 8, 16, Math.PI);
-          const dizzyBarGeo = new THREE.BoxGeometry(0.072, 0.014, 0.018);
-          extraDisposables.push(arcGeo, dizzyBarGeo);
-
-          for (const eb of eyeBones) {
-            eb.scale.multiplyScalar(1.16);
-            const pupil = new THREE.Mesh(pupilGeo, pupilMat);
-            pupil.scale.set(0.98, 0.74, 1.1);
-            pupil.position.set(0, 0.012, 0);
-            pupil.renderOrder = 3;
-            eb.add(pupil);
-
-            const sp = new THREE.Mesh(sparkGeo, sparkMat);
-            sp.scale.setScalar(1.26);
-            sp.position.set(eb.name === 'Eye_L' ? -0.017 : 0.017, 0.056, 0.023);
-            sp.renderOrder = 4;
-            eb.add(sp);
-
-            const sp2 = new THREE.Mesh(sparkSmallGeo, sparkMat);
-            sp2.position.set(eb.name === 'Eye_L' ? 0.016 : -0.016, 0.055, -0.021);
-            sp2.renderOrder = 4;
-            eb.add(sp2);
-            normalEyeMeshes.push(pupil, sp, sp2);
-
-            const happyArc = new THREE.Mesh(arcGeo, pupilMat);
-            happyArc.position.set(0, 0.056, -0.01);
-            happyArc.rotation.set(Math.PI / 2, 0, 0);
-            happyArc.visible = false;
-            happyArc.renderOrder = 4;
-            eb.add(happyArc);
-            happyEyeMeshes.push(happyArc);
-
-            const sleepArc = new THREE.Mesh(arcGeo, pupilMat);
-            sleepArc.position.set(0, 0.056, 0.012);
-            sleepArc.rotation.set(Math.PI / 2, Math.PI, 0);
-            sleepArc.visible = false;
-            sleepArc.renderOrder = 4;
-            eb.add(sleepArc);
-            sleepEyeMeshes.push(sleepArc);
-
-            const dizzyGrp = new THREE.Group();
-            dizzyGrp.position.set(0, 0.058, 0);
-            const barA = new THREE.Mesh(dizzyBarGeo, pupilMat);
-            barA.rotation.y = Math.PI / 4;
-            barA.renderOrder = 4;
-            const barB = new THREE.Mesh(dizzyBarGeo, pupilMat);
-            barB.rotation.y = -Math.PI / 4;
-            barB.renderOrder = 4;
-            dizzyGrp.add(barA, barB);
-            dizzyGrp.visible = false;
-            eb.add(dizzyGrp);
-            dizzyEyeMeshes.push(dizzyGrp);
-          }
-
-          if (headBone) {
-            const noseLocal = (headBone as THREE.Bone).worldToLocal(new THREE.Vector3(0, 0.518, 0.456));
-            const noseMesh = new THREE.Mesh(noseGeo, noseMat);
-            noseMesh.position.copy(noseLocal);
-            noseMesh.scale.set(1.22, 0.78, 0.62);
-            noseMesh.renderOrder = 3;
-            (headBone as THREE.Bone).add(noseMesh);
-          }
-
-          for (const sm of skinnedMeshesToHull) {
-            const hull = new THREE.SkinnedMesh(sm.geometry, hullMat);
-            hull.bind(sm.skeleton, sm.bindMatrix);
-            hull.frustumCulled = false;
-            hull.renderOrder = -1;
-            hull.visible = settings.outlineStyle !== 'none';
-            hullMeshes.push(hull);
-            sm.parent?.add(hull);
-
-            // 4 lightweight GPU-skinned plush shell layers (only visible in 'plush' mode & non-eco GPU)
-            for (let li = 0; li < 4; li++) {
-              const frac = (li + 1) / 4;
-              const pMat = createPlushShellMaterial(frac, p.fur, p.cream);
-              extraDisposables.push(pMat);
-              plushMats.push(pMat);
-              const shell = new THREE.SkinnedMesh(sm.geometry, pMat);
-              shell.bind(sm.skeleton, sm.bindMatrix);
-              shell.frustumCulled = false;
-              shell.renderOrder = 1;
-              shell.visible = settings.furStyle === 'plush' && settings.gpuMode !== 'eco';
-              plushMeshes.push(shell);
-              sm.parent?.add(shell);
-            }
-          }
-
-          accessoryCtrl = createCatAccessories(headBone, spineBone);
-          accessoryCtrl.setAccessory(settings.accessory);
-
-          glbGroup = root;
-          catRoot.remove(fallbackRig.group);
-          catRoot.add(root);
-
-          boneViz = createColoredSkeletonLines(root);
-          boneViz.group.visible = settings.showBones;
-          scene.add(boneViz.group);
-
-          proceduralAnimator = createProceduralCatAnimator(root);
-          glbLoaded = true;
-          applyThemeColors();
-        },
-        undefined,
-        (err) => console.error('[CatCursorStage] Failed loading cat_cursor_hq.glb:', err)
-      );
 
       const triggerAction = (state: CatAnimState, durationMs: number, resetTimer = true) => {
         const same = overrideState === state;
@@ -677,7 +700,19 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         }
         if ((events & EVT_TYPE_TAP) && settings.typingRhythm) {
           typingTap = 1.0;
+          typingHold = 1.0;
           typingSide = -typingSide;
+          if (now - lastTypeEventAt > 1200) typingCount = 0;
+          lastTypeEventAt = now;
+          typingCount += 1;
+          // Cute rhythmic blink while typing (never freezes eyes shut)
+          if (now - lastTypingBlinkAt > 260) {
+            typingBlinkPulse = 1.0;
+            lastTypingBlinkAt = now;
+            if (typingCount >= 6 && typingCount % 5 === 0) {
+              typingHappyUntil = now + 220;
+            }
+          }
           if (wasSleeping) {
             wasSleeping = false;
             triggerAction('wake_up', 520);
@@ -822,7 +857,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           posX = nextX;
           posY = nextY;
 
-          typingTap = Math.max(0, typingTap - dt * 6.5);
+          typingTap = Math.max(0, typingTap - dt * 5.8);
+          typingHold = Math.max(0, typingHold - dt * 1.15);
+          typingBlinkPulse = Math.max(0, typingBlinkPulse - dt * 7.2);
+          const typingHappy = now < typingHappyUntil;
           const targetBeat = settings.musicBounce ? Math.max(0, (audioPeak - 0.04) * 1.35) : 0;
           smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 18 : 7)));
 
@@ -886,6 +924,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             (curState === 'idle' || curState === 'sit' || curState === 'lie_down' || curState === 'sleep') &&
             !overrideState &&
             !settings.showBones &&
+            typingTap < 0.02 &&
+            typingBlinkPulse < 0.02 &&
             speed < 12 &&
             Math.abs(yawDiff) < 0.02;
           const minIntervalMs =
@@ -907,6 +947,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               velY,
               typingTap,
               typingSide,
+              typingBlink: typingBlinkPulse,
+              typingHold,
+              typingHappy,
               beatBounce: smoothPeak,
               hoverInteractive: false,
               reducedMotion: false,

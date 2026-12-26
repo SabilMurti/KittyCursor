@@ -47,10 +47,9 @@ const OUTLINE_OPTIONS: Array<{ id: OutlineStyle; label: string }> = [
   { id: 'thin', label: 'Thin' },
   { id: 'none', label: 'None' },
 ];
-const FUR_STYLE_OPTIONS: Array<{ id: FurStyle; label: string }> = [
-  { id: 'smooth', label: 'Smooth' },
-  { id: 'fluffy', label: 'Fluffy' },
-  { id: 'plush', label: 'Plush' },
+const MODEL_OPTIONS: Array<{ id: FurStyle; label: string }> = [
+  { id: 'fluffy', label: 'Fluffy 3D' },
+  { id: 'smooth', label: 'Classic' },
 ];
 const ACCESSORY_OPTIONS: Array<{ id: AccessoryType; label: string }> = [
   { id: 'none', label: 'None' },
@@ -518,13 +517,13 @@ export const SettingsApp: React.FC = () => {
               </div>
             )}
 
-            <div className="win-field-label">Fur Texture</div>
+            <div className="win-field-label">3D Model</div>
             <div className="win-segmented">
-              {FUR_STYLE_OPTIONS.map((opt) => (
+              {MODEL_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  className={`win-seg-btn ${settings.furStyle === opt.id ? 'is-active' : ''}`}
+                  className={`win-seg-btn ${(settings.furStyle === 'smooth' ? 'smooth' : 'fluffy') === opt.id ? 'is-active' : ''}`}
                   onClick={() => patch({ furStyle: opt.id })}
                 >
                   {opt.label}
@@ -862,7 +861,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.3.0 · MIT</span>
+              <span className="win-ver-badge">v1.3.1 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>

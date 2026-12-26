@@ -630,8 +630,7 @@ body.settings-body {
 }
 
 .win-segmented {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
   gap: 4px;
   padding: 3px;
   border-radius: 6px;
@@ -640,6 +639,8 @@ body.settings-body {
 }
 
 .win-seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
