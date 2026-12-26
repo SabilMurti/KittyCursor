@@ -40,11 +40,13 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
       uBlush: { value: new THREE.Color(p.blush) },
       uMouth: { value: new THREE.Color(p.mouth) },
       uStripeStrength: { value: p.showStripes },
+      uFurStyle: { value: settings.furStyle === 'plush' ? 2.0 : settings.furStyle === 'fluffy' ? 1.0 : 0.0 },
       uLightDir: { value: new THREE.Vector3(-0.3, 0.9, 0.45).normalize() },
     },
     vertexShader: /* glsl */ `
       #include <common>
       #include <skinning_pars_vertex>
+      uniform float uFurStyle;
       varying vec3 vViewNormal;
       varying vec3 vRestPos;
       void main() {
@@ -54,6 +56,16 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
         #include <skinnormal_vertex>
         #include <begin_vertex>
         #include <skinning_vertex>
+        // Soft cheek, chest & tail plush volume (keeps eye sockets cleanly flush)
+        if (uFurStyle > 0.5) {
+          float faceCenter = 1.0 - smoothstep(0.12, 0.24, length(vec2(position.x * 1.15, position.y - 0.56))) * smoothstep(0.24, 0.34, position.z);
+          float tuft = sin(position.x * 28.0 + position.y * 18.0) * cos(position.z * 26.0 - position.y * 20.0);
+          float cheekChest = smoothstep(0.11, 0.24, abs(position.x)) + smoothstep(0.20, 0.32, position.z) * 0.45;
+          float tailArea = smoothstep(0.25, 0.38, -position.z);
+          float styleAmp = uFurStyle > 1.5 ? 1.45 : 1.0;
+          float puff = (0.007 + max(0.0, tuft) * 0.007) * clamp(cheekChest + tailArea, 0.25, 1.1) * faceCenter * styleAmp;
+          transformed += normalize(objectNormal) * puff;
+        }
         vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
         vViewNormal = normalize(normalMatrix * objectNormal);
         gl_Position = projectionMatrix * mvPosition;
@@ -68,6 +80,7 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
       uniform vec3 uBlush;
       uniform vec3 uMouth;
       uniform float uStripeStrength;
+      uniform float uFurStyle;
       uniform vec3 uLightDir;
       varying vec3 vViewNormal;
       varying vec3 vRestPos;
@@ -148,6 +161,29 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
         float dStem = sdSeg(vec2(abs(p.x), p.y), vec2(0.0, 0.486), vec2(0.0, 0.514)) - 0.0085;
         col = mix(col, uMouth, clamp(max(crispSdf(dMouthArc), crispSdf(dStem)) * mouthMask, 0.0, 1.0));
 
+        // Soft storybook fluffy fur strokes & warm velvet rim (Fluffy / Plush modes)
+        if (uFurStyle > 0.5) {
+          // Smooth radial keep-clear around eyes/nose/mouth (zero hard band)
+          float dFace = length(vec2(p.x / 0.19, (p.y - 0.56) / 0.135));
+          float faceKeepClear = 1.0 - (1.0 - smoothstep(0.75, 1.25, dFace)) * smoothstep(0.20, 0.34, p.z);
+
+          // Flowing soft scalloped brush-strokes (no boxy confetti/dots)
+          float waveA = sin((p.x + p.z * 0.65) * 44.0 + sin(p.y * 16.0) * 1.4);
+          float waveB = sin((p.x * 0.7 - p.z) * 34.0 + p.y * 10.0);
+          float softFluff = smoothstep(0.42, 0.94, waveA * 0.6 + waveB * 0.4) * smoothstep(0.04, 0.14, p.y);
+          float underFluff = smoothstep(0.55, 0.96, -waveA * 0.65 - waveB * 0.35) * smoothstep(0.05, 0.15, p.y);
+
+          // Cozy rim velvet glow (brighter on silhouette edges)
+          float fresnel = pow(1.0 - clamp(abs(dot(n, vec3(0.0, 0.0, 1.0))), 0.0, 1.0), 2.35);
+          float plushBoost = uFurStyle > 1.5 ? 1.3 : 1.0;
+
+          vec3 highlightTint = mix(uFur, uCream, 0.42);
+          vec3 shadowTint = mix(uShade, uFur, 0.35);
+          col = mix(col, shadowTint, clamp(underFluff * 0.13 * faceKeepClear * plushBoost, 0.0, 0.18));
+          col = mix(col, highlightTint, clamp(softFluff * 0.22 * faceKeepClear * plushBoost, 0.0, 0.28));
+          col = mix(col, mix(uFur, uCream, 0.62), clamp(fresnel * (uFurStyle > 1.5 ? 0.34 : 0.18), 0.0, 0.36));
+        }
+
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -166,18 +202,25 @@ export function createStickerHullMaterial(thickness = 0.044): THREE.ShaderMateri
     uniforms: {
       uColor: { value: new THREE.Color('#fbf5e9') },
       uThickness: { value: thickness },
+      uFluffiness: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       #include <common>
       #include <skinning_pars_vertex>
       uniform float uThickness;
+      uniform float uFluffiness;
       void main() {
         #include <skinbase_vertex>
         #include <beginnormal_vertex>
         #include <skinnormal_vertex>
         #include <begin_vertex>
         #include <skinning_vertex>
-        transformed += normalize(objectNormal) * uThickness;
+        float edgeScallop = 0.0;
+        if (uFluffiness > 0.1) {
+          float w = sin(position.x * 32.0 + position.z * 24.0) * cos(position.y * 30.0 - position.z * 20.0);
+          edgeScallop = (0.5 + 0.5 * w) * 0.012 * uFluffiness;
+        }
+        transformed += normalize(objectNormal) * (uThickness + edgeScallop);
         vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       }
@@ -186,6 +229,78 @@ export function createStickerHullMaterial(thickness = 0.044): THREE.ShaderMateri
       uniform vec3 uColor;
       void main() {
         gl_FragColor = vec4(uColor, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Lightweight GPU-skinned velvet plush shell layer (used only in 'plush' furStyle).
+ */
+export function createPlushShellMaterial(layerFrac: number, furHex: string, creamHex: string): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uLayer: { value: layerFrac },
+      uThickness: { value: 0.008 + layerFrac * 0.029 },
+      uFurColor: { value: new THREE.Color(furHex) },
+      uTipColor: { value: new THREE.Color(creamHex) },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <skinning_pars_vertex>
+      uniform float uThickness;
+      varying vec3 vRestPos;
+      varying vec3 vViewNormal;
+      void main() {
+        vRestPos = position;
+        #include <skinbase_vertex>
+        #include <beginnormal_vertex>
+        #include <skinnormal_vertex>
+        #include <begin_vertex>
+        #include <skinning_vertex>
+        // Soft plush puff wave so edges read like rounded velvet tufts
+        float tuftWave = sin(position.x * 30.0 + position.z * 22.0) * cos(position.y * 28.0 + position.z * 18.0);
+        transformed += normalize(objectNormal) * (uThickness * (0.82 + 0.34 * tuftWave));
+        vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
+        vViewNormal = normalize(normalMatrix * objectNormal);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uLayer;
+      uniform vec3 uFurColor;
+      uniform vec3 uTipColor;
+      varying vec3 vRestPos;
+      varying vec3 vViewNormal;
+
+      void main() {
+        // Smooth radial keep-clear around front face (eyes/nose/mouth stay razor cute)
+        float dFace = length(vec2(vRestPos.x / 0.21, (vRestPos.y - 0.56) / 0.14));
+        float faceMask = smoothstep(0.72, 1.28, dFace) + (1.0 - smoothstep(0.18, 0.32, vRestPos.z));
+        faceMask = clamp(faceMask, 0.0, 1.0);
+
+        // Edge-weighted Fresnel halo so body stays clean tabby & edges feel extra plush
+        float ndotv = clamp(abs(dot(normalize(vViewNormal), vec3(0.0, 0.0, 1.0))), 0.0, 1.0);
+        float rim = pow(1.0 - ndotv, 1.25);
+
+        // Smooth organic fur clumps (zero boxy floor-noise!)
+        vec3 q = vRestPos * 34.0;
+        float clump = 0.5 + 0.5 * (
+          sin(q.x + cos(q.y * 1.15) * 1.4) *
+          cos(q.z * 0.95 + sin(q.x * 0.85) * 1.2)
+        );
+        float tipMask = smoothstep(0.24 + uLayer * 0.42, 0.56 + uLayer * 0.34, clump);
+
+        float alpha = tipMask * faceMask * mix(0.22, 0.82, rim) * (1.0 - uLayer * 0.52) * 0.62;
+        if (alpha < 0.025) discard;
+
+        // Warm plush fur color blended subtly toward cream tips (not harsh white static!)
+        vec3 col = mix(uFurColor, mix(uFurColor, uTipColor, 0.48), 0.18 + uLayer * 0.55);
+        gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

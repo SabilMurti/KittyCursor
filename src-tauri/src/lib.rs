@@ -1,3 +1,4 @@
+mod audio_meter;
 mod settings;
 mod updater;
 mod win_input;
@@ -28,6 +29,7 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
         &s.fur_theme,
         s.auto_hide_fullscreen,
     );
+    win_input::set_companion_flags(s.typing_rhythm, s.window_perch, s.music_bounce);
     let _ = app.emit("settings-changed", s.clone());
     if let Some(overlay) = app.get_webview_window("overlay") {
         if s.enabled {
@@ -270,6 +272,17 @@ async fn check_for_updates(app: AppHandle) -> Result<updater::UpdateInfo, String
 }
 
 #[tauri::command]
+async fn install_update(app: AppHandle, url: String, sha256: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || updater::download_and_launch_update(&url, &sha256))
+        .await
+        .map_err(|e| format!("Install task error: {e}"))??;
+    win_input::stop();
+    win_input::restore_os_cursor();
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn open_release_url(url: String) -> Result<(), String> {
     updater::open_allowed_release_url(&url)
 }
@@ -349,6 +362,7 @@ pub fn run() {
                 &initial.fur_theme,
                 initial.auto_hide_fullscreen,
             );
+            win_input::set_companion_flags(initial.typing_rhythm, initial.window_perch, initial.music_bounce);
 
             // System Tray with size presets & desktop toy toggles
             let open_settings_item = MenuItem::with_id(app, "open_settings", "Settings... (Ctrl+Alt+K)", true, None::<&str>)?;
@@ -536,6 +550,7 @@ pub fn run() {
             load_custom_sfx,
             clear_custom_sfx,
             check_for_updates,
+            install_update,
             open_release_url,
             quit_app,
         ])

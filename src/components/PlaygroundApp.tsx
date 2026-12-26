@@ -22,11 +22,13 @@ import {
   EVT_LEFT_UP,
   EVT_MIDDLE_DOWN,
   EVT_RIGHT_DOWN,
+  EVT_TYPE_TAP,
   EVT_WHEEL_DOWN,
   EVT_WHEEL_UP,
   FUR_PALETTES,
   type AccessoryType,
   type CatSettings,
+  type FurStyle,
   type FurTheme,
   type FxStyle,
   type OutlineStyle,
@@ -53,6 +55,11 @@ const THEME_LABELS: Record<Exclude<FurTheme, 'custom'>, string> = {
   gray: 'Gray',
   white: 'White',
 };
+const FUR_STYLE_OPTS: Array<{ id: FurStyle; label: string }> = [
+  { id: 'smooth', label: 'Smooth' },
+  { id: 'fluffy', label: 'Fluffy' },
+  { id: 'plush', label: 'Plush' },
+];
 const ACCESSORY_OPTS: Array<{ id: AccessoryType; label: string }> = [
   { id: 'none', label: 'None' },
   { id: 'bow', label: 'Bow' },
@@ -109,6 +116,7 @@ export const PlaygroundApp: React.FC = () => {
   const [dark, setDark] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [hidePointer, setHidePointer] = useState(false);
+  const [beatDemo, setBeatDemo] = useState(false);
 
   const patch = (partial: Partial<CatSettings>) => {
     setSettings((prev) => {
@@ -151,6 +159,10 @@ export const PlaygroundApp: React.FC = () => {
       const el = e.target as HTMLElement | null;
       if (!el?.closest('.pg-ui')) e.preventDefault();
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || !settings.typingRhythm) return;
+      stageRef.current?.handleInput(window.innerWidth * 0.42, window.innerHeight * 0.48, EVT_TYPE_TAP);
+    };
     const onResize = () => stageRef.current?.clampBounds();
 
     window.addEventListener('pointermove', onMove, { passive: true });
@@ -159,6 +171,7 @@ export const PlaygroundApp: React.FC = () => {
     window.addEventListener('dblclick', onDbl);
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('contextmenu', onContext);
+    window.addEventListener('keydown', onKeyDown, { passive: true });
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('pointermove', onMove);
@@ -167,9 +180,23 @@ export const PlaygroundApp: React.FC = () => {
       window.removeEventListener('dblclick', onDbl);
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('contextmenu', onContext);
+      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
     };
-  }, []);
+  }, [settings.typingRhythm]);
+
+  useEffect(() => {
+    if (!beatDemo) {
+      stageRef.current?.setAudioPeak(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      const t = performance.now() / 1000;
+      const pulse = Math.pow(Math.abs(Math.sin(t * Math.PI * 2.0)), 3);
+      stageRef.current?.setAudioPeak(pulse * 0.82);
+    }, 45);
+    return () => window.clearInterval(id);
+  }, [beatDemo]);
 
   return (
     <div className={`pg-shell ${hidePointer ? 'is-cursor-hidden' : ''}`}>
@@ -298,6 +325,22 @@ export const PlaygroundApp: React.FC = () => {
           </div>
 
           <div className="pg-section">
+            <span className="pg-label">Fur Texture</span>
+            <div className="pg-seg">
+              {FUR_STYLE_OPTS.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  className={settings.furStyle === o.id ? 'is-active' : ''}
+                  onClick={() => patch({ furStyle: o.id })}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pg-section">
             <span className="pg-label">Accessory</span>
             <div className="pg-pill-wrap">
               {ACCESSORY_OPTS.map((o) => (
@@ -391,6 +434,17 @@ export const PlaygroundApp: React.FC = () => {
               onClick={() => patch({ showBones: !settings.showBones })}
             >
               <Bone size={13} /> Show Bones
+            </button>
+            <button
+              type="button"
+              className={`pg-pill ${beatDemo ? 'is-active' : ''}`}
+              onClick={() => {
+                const next = !beatDemo;
+                setBeatDemo(next);
+                patch({ musicBounce: next });
+              }}
+            >
+              Beat Demo
             </button>
             <button
               type="button"

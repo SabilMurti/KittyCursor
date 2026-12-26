@@ -8,6 +8,7 @@ import {
   createAnimeCatMaterial,
   createBlobShadowTexture,
   createColoredSkeletonLines,
+  createPlushShellMaterial,
   createStickerHullMaterial,
   shortestAngleDiff,
 } from '../scene/catMaterials';
@@ -18,12 +19,14 @@ import {
   EVT_LEFT_UP,
   EVT_MIDDLE_DOWN,
   EVT_RIGHT_DOWN,
+  EVT_TYPE_TAP,
   EVT_VOLUME,
   EVT_WHEEL_DOWN,
   EVT_WHEEL_UP,
   OUTLINE_THICKNESS,
   resolvePalette,
   type CatSettings,
+  type PerchTarget,
 } from '../types';
 import { catSfx } from '../utils/catSfx';
 
@@ -35,6 +38,8 @@ export interface CatCursorStageHandle {
   handleInput: (x: number, y: number, events: number) => void;
   triggerAnim: (state: CatAnimState) => void;
   setFullscreenHidden: (hidden: boolean) => void;
+  setPerchTarget: (target: PerchTarget | null) => void;
+  setAudioPeak: (peak: number) => void;
   resetToy: () => void;
   clampBounds: () => void;
 }
@@ -74,6 +79,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       handleInput: (x, y, events) => handleApiRef.current?.handleInput(x, y, events),
       triggerAnim: (state) => handleApiRef.current?.triggerAnim(state),
       setFullscreenHidden: (hidden) => handleApiRef.current?.setFullscreenHidden(hidden),
+      setPerchTarget: (target) => handleApiRef.current?.setPerchTarget(target),
+      setAudioPeak: (peak) => handleApiRef.current?.setAudioPeak(peak),
       resetToy: () => handleApiRef.current?.resetToy(),
       clampBounds: () => handleApiRef.current?.clampBounds(),
     }));
@@ -150,6 +157,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let animeMatRef: THREE.ShaderMaterial | null = null;
       let hullMatRef: THREE.ShaderMaterial | null = null;
       const hullMeshes: THREE.Object3D[] = [];
+      const plushMeshes: THREE.Object3D[] = [];
+      const plushMats: THREE.ShaderMaterial[] = [];
       let eyeRingMatRef: THREE.MeshBasicMaterial | null = null;
       let pupilMatRef: THREE.MeshBasicMaterial | null = null;
       let noseMatRef: THREE.MeshBasicMaterial | null = null;
@@ -205,9 +214,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let toyRot = 0;
       let toyCooldown = 0;
 
-      // Pomodoro timer
+      // Pomodoro timer + typing rhythm + window perch + audio peak state
       let lastPomodoroAt = performance.now();
       let toastTimer = 0;
+      let typingTap = 0;
+      let typingSide = -1;
+      let perchTarget: PerchTarget | null = null;
+      let audioPeak = 0;
+      let smoothPeak = 0;
 
       const showBreakToast = () => {
         if (!toastEl) return;
@@ -227,6 +241,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           animeMatRef.uniforms.uBlush.value.set(p.blush);
           animeMatRef.uniforms.uMouth.value.set(p.mouth);
           animeMatRef.uniforms.uStripeStrength.value = p.showStripes;
+          animeMatRef.uniforms.uFurStyle.value =
+            settings.furStyle === 'plush' ? 2.0 : settings.furStyle === 'fluffy' ? 1.0 : 0.0;
         }
         if (eyeRingMatRef) eyeRingMatRef.color.set(p.eyeRing);
         if (pupilMatRef) pupilMatRef.color.set(p.pupil);
@@ -234,8 +250,16 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (hullMatRef) {
           hullMatRef.uniforms.uThickness.value = OUTLINE_THICKNESS[settings.outlineStyle] ?? 0.044;
           hullMatRef.uniforms.uColor.value.set(p.outline);
+          hullMatRef.uniforms.uFluffiness.value =
+            settings.furStyle === 'plush' ? 1.15 : settings.furStyle === 'fluffy' ? 0.85 : 0.0;
           const visible = settings.outlineStyle !== 'none';
           for (const h of hullMeshes) h.visible = visible;
+        }
+        const showPlush = settings.furStyle === 'plush' && settings.gpuMode !== 'eco';
+        for (const pm of plushMeshes) pm.visible = showPlush;
+        for (const mat of plushMats) {
+          mat.uniforms.uFurColor.value.set(p.fur);
+          mat.uniforms.uTipColor.value.set(p.cream);
         }
         accessoryCtrl?.setAccessory(settings.accessory);
       };
@@ -384,6 +408,21 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             hull.visible = settings.outlineStyle !== 'none';
             hullMeshes.push(hull);
             sm.parent?.add(hull);
+
+            // 4 lightweight GPU-skinned plush shell layers (only visible in 'plush' mode & non-eco GPU)
+            for (let li = 0; li < 4; li++) {
+              const frac = (li + 1) / 4;
+              const pMat = createPlushShellMaterial(frac, p.fur, p.cream);
+              extraDisposables.push(pMat);
+              plushMats.push(pMat);
+              const shell = new THREE.SkinnedMesh(sm.geometry, pMat);
+              shell.bind(sm.skeleton, sm.bindMatrix);
+              shell.frustumCulled = false;
+              shell.renderOrder = 1;
+              shell.visible = settings.furStyle === 'plush' && settings.gpuMode !== 'eco';
+              plushMeshes.push(shell);
+              sm.parent?.add(shell);
+            }
           }
 
           accessoryCtrl = createCatAccessories(headBone, spineBone);
@@ -636,6 +675,15 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           catSfx.meow();
           triggerAction('meow', 950);
         }
+        if ((events & EVT_TYPE_TAP) && settings.typingRhythm) {
+          typingTap = 1.0;
+          typingSide = -typingSide;
+          if (wasSleeping) {
+            wasSleeping = false;
+            triggerAction('wake_up', 520);
+          }
+          lastMoveAt = Math.max(lastMoveAt, now - 4000);
+        }
       };
 
       handleApiRef.current = {
@@ -656,6 +704,12 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         setFullscreenHidden(hidden) {
           fullscreenHidden = hidden;
           applyVisualSettings();
+        },
+        setPerchTarget(target) {
+          perchTarget = target;
+        },
+        setAudioPeak(peak) {
+          audioPeak = Math.max(0, Math.min(1, peak));
         },
         resetToy,
         clampBounds() {
@@ -747,16 +801,30 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           const dirY = Math.cos(facingYaw);
           const reachBase = settings.offsetPx * sc;
           const pawReach = (overrideState === 'left_paw' || overrideState === 'right_paw' || overrideState === 'both_paws') ? reachBase * 1.4 : reachBase;
-          const offsetX = -dirX * pawReach;
-          const offsetY = -36 * sc - dirY * (pawReach * 0.42);
-          const springK = 1 - Math.exp(-dt * 11.5 * settings.speed);
+          const idleSecsPre = (now - lastMoveAt) / 1000;
+          const baseIdlePre = Math.max(4, settings.idleSecs || 8);
+          const isPerching = Boolean(
+            settings.windowPerch &&
+            perchTarget &&
+            idleSecsPre >= baseIdlePre &&
+            !isLeftHeld &&
+            !overrideState
+          );
+          const goalX = isPerching && perchTarget ? perchTarget.x : targetX - dirX * pawReach;
+          const goalY = isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 36 * sc - dirY * (pawReach * 0.42);
+          const springRate = isPerching ? 3.8 : 11.5 * settings.speed;
+          const springK = 1 - Math.exp(-dt * springRate);
 
-          const nextX = posX + (targetX + offsetX - posX) * springK;
-          const nextY = posY + (targetY + offsetY - posY) * springK;
+          const nextX = posX + (goalX - posX) * springK;
+          const nextY = posY + (goalY - posY) * springK;
           velX = (nextX - posX) / dt;
           velY = (nextY - posY) / dt;
           posX = nextX;
           posY = nextY;
+
+          typingTap = Math.max(0, typingTap - dt * 6.5);
+          const targetBeat = settings.musicBounce ? Math.max(0, (audioPeak - 0.04) * 1.35) : 0;
+          smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 18 : 7)));
 
           const speed = Math.hypot(velX, velY);
           const idleSecs = (now - lastMoveAt) / 1000;
@@ -837,6 +905,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               speed,
               velX,
               velY,
+              typingTap,
+              typingSide,
+              beatBounce: smoothPeak,
               hoverInteractive: false,
               reducedMotion: false,
             });

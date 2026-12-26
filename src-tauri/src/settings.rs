@@ -21,9 +21,13 @@ pub struct CatSettings {
     pub fur_theme: String,          // "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
     pub custom_fur_hex: String,     // #RRGGBB
     pub custom_stripe_hex: String,  // #RRGGBB
+    pub fur_style: String,          // "smooth" | "fluffy" | "plush"
     pub accessory: String,          // "none" | "bow" | "hat" | "glasses" | "collar"
     pub outline_style: String,      // "normal" | "thin" | "none"
     pub toy_mode: String,           // "none" | "yarn" | "mouse"
+    pub typing_rhythm: bool,        // bongo-style tap on keydown (ZERO keylogging!)
+    pub window_perch: bool,         // trots to active window title bar when idle
+    pub music_bounce: bool,         // subtle rhythmic bounce from system output peak meter
     pub pomodoro_enabled: bool,
     pub pomodoro_mins: f32,         // 5.0 .. 90.0
     pub sfx_enabled: bool,
@@ -59,9 +63,13 @@ impl Default for CatSettings {
             fur_theme: "orange".to_string(),
             custom_fur_hex: "#ee8e35".to_string(),
             custom_stripe_hex: "#c55f14".to_string(),
+            fur_style: "fluffy".to_string(),
             accessory: "none".to_string(),
             outline_style: "normal".to_string(),
             toy_mode: "none".to_string(),
+            typing_rhythm: true,
+            window_perch: true,
+            music_bounce: false,
             pomodoro_enabled: false,
             pomodoro_mins: 25.0,
             sfx_enabled: true,
@@ -115,6 +123,9 @@ impl CatSettings {
         }
         self.custom_fur_hex = sanitize_hex(&self.custom_fur_hex, "#ee8e35");
         self.custom_stripe_hex = sanitize_hex(&self.custom_stripe_hex, "#c55f14");
+        if !matches!(self.fur_style.as_str(), "smooth" | "fluffy" | "plush") {
+            self.fur_style = "fluffy".to_string();
+        }
         if !matches!(
             self.accessory.as_str(),
             "none" | "bow" | "hat" | "glasses" | "collar"

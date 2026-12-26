@@ -26,6 +26,15 @@ pub const EVT_WHEEL_DOWN: u32 = 1 << 4;
 pub const EVT_WHEEL_UP: u32 = 1 << 5;
 pub const EVT_DBLCLICK: u32 = 1 << 6;
 pub const EVT_VOLUME: u32 = 1 << 7;
+// Privacy-safe typing pulse (NO key codes, NO characters ever read or stored!)
+pub const EVT_TYPE_TAP: u32 = 1 << 8;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerchTarget {
+    pub x: f64,
+    pub y: f64,
+}
 
 #[cfg(windows)]
 mod imp {
@@ -235,6 +244,10 @@ mod imp {
     static ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
     static EVENT_FLAGS: AtomicU32 = AtomicU32::new(0);
     static LAST_LDOWN_MS: AtomicU64 = AtomicU64::new(0);
+    static LAST_TYPE_MS: AtomicU64 = AtomicU64::new(0);
+    static TYPING_RHYTHM_ON: AtomicBool = AtomicBool::new(true);
+    static WINDOW_PERCH_ON: AtomicBool = AtomicBool::new(true);
+    static MUSIC_BOUNCE_ON: AtomicBool = AtomicBool::new(false);
     static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
     const CURSOR_ANI_ORANGE: &[u8] = include_bytes!("../cursors/orange.ani");
@@ -618,11 +631,57 @@ mod imp {
         CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
     }
 
+    pub fn set_companion_flags(typing_rhythm: bool, window_perch: bool, music_bounce: bool) {
+        TYPING_RHYTHM_ON.store(typing_rhythm, Ordering::Relaxed);
+        WINDOW_PERCH_ON.store(window_perch, Ordering::Relaxed);
+        MUSIC_BOUNCE_ON.store(music_bounce, Ordering::Relaxed);
+    }
+
+    fn compute_foreground_perch(fg_opt: Option<*mut c_void>, cls: &str, ox: i32, oy: i32, sf: f64) -> Option<PerchTarget> {
+        let fg = fg_opt?;
+        if matches!(cls, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") || is_shell_class(cls) {
+            return None;
+        }
+        unsafe {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, &mut pid);
+            if pid == GetCurrentProcessId() {
+                return None;
+            }
+            let style = GetWindowLongW(fg, GWL_STYLE);
+            if (style & WS_CAPTION) == 0 {
+                return None;
+            }
+            let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(fg, &mut r) == 0 {
+                return None;
+            }
+            let w = r.right - r.left;
+            let h = r.bottom - r.top;
+            if w < 260 || h < 160 || r.top < oy + 6 {
+                return None;
+            }
+            let px = (r.right - 140).max(r.left + 80).min(r.right - 60);
+            Some(PerchTarget {
+                x: (px - ox) as f64 / sf,
+                y: (r.top - oy) as f64 / sf,
+            })
+        }
+    }
+
     unsafe extern "system" fn kbd_proc(code: i32, w_param: usize, l_param: isize) -> isize {
         if code >= 0 && l_param != 0 && (w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN) {
             let info = &*(l_param as *const KbdllHookStruct);
             if matches!(info.vk_code, VK_VOLUME_MUTE | VK_VOLUME_DOWN | VK_VOLUME_UP) {
                 EVENT_FLAGS.fetch_or(EVT_VOLUME, Ordering::Relaxed);
+            } else if TYPING_RHYTHM_ON.load(Ordering::Relaxed) {
+                // Privacy-safe rhythm pulse ONLY — vk_code is NOT inspected, logged, or stored!
+                let t = now_ms();
+                let prev = LAST_TYPE_MS.load(Ordering::Relaxed);
+                if t.saturating_sub(prev) >= 75 {
+                    LAST_TYPE_MS.store(t, Ordering::Relaxed);
+                    EVENT_FLAGS.fetch_or(EVT_TYPE_TAP, Ordering::Relaxed);
+                }
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
@@ -709,6 +768,8 @@ mod imp {
                 let mut last_y = i32::MIN;
                 let mut last_bounds = overlay_bounds();
                 let (mut tb_autohide, mut tb_edge, _) = taskbar_info();
+                let mut peak_meter: Option<crate::audio_meter::PeakMeter> = None;
+                let mut last_peak: f32 = 0.0;
                 let mut ticks: u32 = 0;
 
                 while RUNNING.load(Ordering::Relaxed) {
@@ -741,6 +802,37 @@ mod imp {
                                 is_fs = next_fs;
                                 FULLSCREEN_ACTIVE.store(is_fs, Ordering::SeqCst);
                                 let _ = app.emit_to("overlay", "fullscreen-changed", is_fs);
+                            }
+                            if !is_fs && ticks % 32 == 0 {
+                                let target = if WINDOW_PERCH_ON.load(Ordering::Relaxed) {
+                                    let ox = ORIGIN_X.load(Ordering::Relaxed);
+                                    let oy = ORIGIN_Y.load(Ordering::Relaxed);
+                                    compute_foreground_perch(fg, &cls, ox, oy, cur_sf)
+                                } else {
+                                    None
+                                };
+                                let _ = app.emit_to("overlay", "perch-target", target);
+                            }
+                        }
+
+                        // Optional privacy-safe audio peak meter (reads ONLY a single f32 peak every ~64ms!)
+                        if !is_fs && MUSIC_BOUNCE_ON.load(Ordering::Relaxed) {
+                            if peak_meter.is_none() {
+                                peak_meter = crate::audio_meter::PeakMeter::open().ok();
+                            }
+                            if let Some(m) = peak_meter.as_ref() {
+                                if let Ok(p) = m.peak() {
+                                    if (p - last_peak).abs() > 0.025 || (p < 0.01 && last_peak >= 0.01) {
+                                        last_peak = p;
+                                        let _ = app.emit_to("overlay", "audio-peak", p);
+                                    }
+                                }
+                            }
+                        } else if peak_meter.is_some() {
+                            peak_meter = None;
+                            if last_peak > 0.0 {
+                                last_peak = 0.0;
+                                let _ = app.emit_to("overlay", "audio-peak", 0.0_f32);
                             }
                         }
 
@@ -839,9 +931,10 @@ mod imp {
     pub fn raise_overlay_topmost() {}
     pub fn force_emit_cursor() {}
     pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _shell_cursor_mode: &str, _fur_theme: &str, _auto_hide_fullscreen: bool) {}
+    pub fn set_companion_flags(_typing_rhythm: bool, _window_perch: bool, _music_bounce: bool) {}
     pub fn restore_os_cursor() {}
     pub fn start(_app: AppHandle, _sf: f64, _on_hotkey: impl Fn(isize) + Send + Sync + 'static) {}
     pub fn stop() {}
 }
 
-pub use imp::{force_emit_cursor, overlay_bounds, raise_overlay_topmost, restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop};
+pub use imp::{force_emit_cursor, overlay_bounds, raise_overlay_topmost, restore_os_cursor, set_companion_flags, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop};

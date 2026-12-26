@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatAnimState } from '../scene/catCursorRig';
-import { DEFAULT_SETTINGS, type CatSettings, type WinCursorSnapshot } from '../types';
+import { DEFAULT_SETTINGS, type CatSettings, type PerchTarget, type WinCursorSnapshot } from '../types';
 import { catSfx } from '../utils/catSfx';
 import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
 
@@ -62,6 +62,14 @@ export const DesktopCatOverlay: React.FC = () => {
 
     listen('display-bounds-changed', () => {
       if (!disposed) stageRef.current?.clampBounds();
+    }).then((u) => unlistenFns.push(u));
+
+    listen<PerchTarget | null>('perch-target', (ev) => {
+      if (!disposed) stageRef.current?.setPerchTarget(ev.payload);
+    }).then((u) => unlistenFns.push(u));
+
+    listen<number>('audio-peak', (ev) => {
+      if (!disposed) stageRef.current?.setAudioPeak(ev.payload);
     }).then((u) => unlistenFns.push(u));
 
     return () => {

@@ -14,7 +14,9 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
 - **True 360° Procedural Skeletal Cat:** Smooth, continuous angle tracking with spring follow, turn banking, vertical pitch, and custom toon/cel-shaded GLSL shader with `fwidth()` anti-aliased stripes and die-cut sticker outline.
 - **Snappy Cartoon Animations:** Idle breathing, trot, gallop, left/right/double paw downward slam, directional scroll moves (`scroll_scratch` & `scroll_tail_whip`), drag play-bow, belly-rub petting roll (`purr_turn`), dizzy flop (`spin_fall`), loading spinner, meow, stretch, sit, lie down, sleep, and wake up.
 - **Minimalist Effects & Web Audio SFX:** Airy hairline impact ticks spaced cleanly outside the paw tip (`Minimal | Soft | Off`), synthesized meow/purr/slap/swipe sounds, plus **custom audio upload** (`.wav`, `.mp3`, `.ogg`, `.m4a`, up to 2 MB, magic-byte validated).
-- **Customization & Accessories:** 6 fur presets (`Orange`, `Tuxedo`, `Cream`, `Calico`, `Gray`, `White`) + custom fur/stripe color pickers, 3D mini accessories (`Bow`, `Hat`, `Glasses`, `Collar`), and sticker outline toggle (`Normal | Thin | None`).
+- **Fluffy Fur Styles (`Smooth | Fluffy | Plush`):** Choose between crisp flat 2D cel shading, zero-cost hand-drawn fluffy fur tufts with scalloped sticker edges, or 4 lightweight GPU-skinned plush velvet shell layers.
+- **Typing Rhythm, Window Perching & Music Beat Bounce:** Privacy-safe bongo-style paw tapping as you type (**zero keylogging**), automatic idle trotting onto the active window title bar, and gentle audio-peak head/ear bounce via Windows Core Audio `IAudioMeterInformation` (no recording).
+- **Customization & Accessories:** 6 fur presets (`Orange`, `Tuxedo`, `Cream`, `Calico`, `Gray`, `White`) + custom fur/stripe color pickers, 3D mini accessories (`Bow`, `Hat`, `Glasses`, `Collar`), and sticker outline toggle (`Thick | Thin | None`).
 - **Desktop Toys & Reminders:** Interactive bouncing **Yarn Ball** or **Mouse** toy that reacts when the cat bats near it, plus an optional **Pomodoro / break reminder** (`5–90 min`) with chime, meow, and stretch animation.
 - **Windows Integration & Safety:**
   - Low-overhead lock-free `WH_MOUSE_LL` + `WH_KEYBOARD_LL` hooks with zero cursor stall.
@@ -24,7 +26,7 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
   - **Fullscreen auto-hide** (`SHQueryUserNotificationState` + monitor rect check) pauses WebGL and restores the native cursor during games and fullscreen video.
   - **Dynamic multi-monitor bounds** automatically reposition and resize the overlay when displays change.
   - **GPU acceleration profiles (`Auto | High GPU | Eco`)**: configures WebView2 rasterization flags before launch, dynamic DPR cap, idle/active frame pacing, viewport caching, and bounded FX DOM nodes.
-  - **Built-in auto-update checker** checks GitHub Releases silently on startup (or manually via tray/Settings `Check Updates`), updates the tray tooltip, and shows an in-app download banner with strict HTTPS/URL validation (zero extra bloat dependencies).
+  - **In-app auto-updater (`Update & Restart`)** checks GitHub Releases silently on startup, downloads the verified installer over HTTPS, checks **SHA-256 via Windows CNG (`bcrypt.dll`)** before launching, and aborts/deletes immediately on mismatch.
   - Neutral **Windows 11 Fluent** settings window (automatic Light/Dark mode, responsive 1–2 column layout, JSON profile export/import, About card).
   - System tray quick presets (`Small 50%`, `Medium 70%`, `Large 100%`) and desktop toy toggles.
 
@@ -61,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.2.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.3.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -117,9 +119,11 @@ npx tauri build
 │   └── types.ts                       # Settings schema & palette resolver
 ├── src-tauri/
 │   ├── src/
+│   │   ├── audio_meter.rs             # Core Audio peak meter (zero audio recording)
 │   │   ├── lib.rs                     # Tauri commands, tray menu, sandboxed SFX I/O
 │   │   ├── settings.rs                # Sanitized persistent config (%APPDATA%\KittyCursor)
-│   │   └── win_input.rs               # WH_MOUSE_LL, WH_KEYBOARD_LL, fullscreen & multi-monitor
+│   │   ├── updater.rs                 # HTTPS release checker + CNG SHA-256 verified updater
+│   │   └── win_input.rs               # WH_MOUSE_LL, WH_KEYBOARD_LL, perch & shell cursors
 │   ├── app-uiaccess.manifest          # Opt-in uiAccess="true" manifest
 │   └── tauri.conf.json
 ├── scripts/

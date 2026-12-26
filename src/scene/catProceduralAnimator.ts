@@ -26,6 +26,9 @@ export interface ProceduralInput {
   speed: number;
   velX: number;
   velY: number;
+  typingTap?: number;    // 0..1 decaying bongo-style typing pulse
+  typingSide?: number;   // -1 left paw, +1 right paw
+  beatBounce?: number;   // 0..1 audio peak bounce from system output meter
   hoverInteractive: boolean;
   reducedMotion: boolean;
 }
@@ -225,6 +228,9 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
     boneCount: bones.size,
     update(input: ProceduralInput): ProceduralOutput {
       const { dt, elapsed, state, stateTime, speed, velX, hoverInteractive, reducedMotion } = input;
+      const typingTap = input.typingTap ?? 0;
+      const typingSide = input.typingSide ?? -1;
+      const beatBounce = input.beatBounce ?? 0;
       clearTargets();
 
       // Silky damped spring tail physics (no twitching!)
@@ -777,6 +783,26 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setTailWave(0, 1.9, 0.16, elapsed, 0, 0.9);
         setEyes(blinkY);
         dampRate = 8;
+      }
+
+      // Subtle rhythmic typing bongo-paw tap & music beat head/ear groove (zero state interruption!)
+      if (!reducedMotion && (typingTap > 0.02 || beatBounce > 0.02)) {
+        const tapSide = typingSide < 0 ? 'FL_Up_L' : 'FL_Up_R';
+        const tapT = targets.get(tapSide);
+        if (tapT && typingTap > 0.02 && (state === 'idle' || state === 'sit' || state === 'lie_down')) {
+          tapT.rx -= typingTap * 0.72;
+        }
+        const headT = targets.get('Head');
+        if (headT) {
+          headT.rx += beatBounce * 0.16 + typingTap * 0.10;
+          headT.rz += (typingSide * typingTap * 0.08) + Math.sin(elapsed * 8.5) * beatBounce * 0.09;
+        }
+        const earL = targets.get('Ear_L');
+        const earR = targets.get('Ear_R');
+        if (earL) earL.rx -= beatBounce * 0.24 + typingTap * 0.12;
+        if (earR) earR.rx -= beatBounce * 0.24 + typingTap * 0.12;
+        hipsOffset.y += beatBounce * 0.045;
+        targetSquash -= beatBounce * 0.06 + typingTap * 0.03;
       }
 
       // Allow deeper squash/stretch for super snappy anime paw slams!

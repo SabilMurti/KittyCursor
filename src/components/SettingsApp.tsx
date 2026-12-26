@@ -19,6 +19,7 @@ import {
   FUR_PALETTES,
   type AccessoryType,
   type CatSettings,
+  type FurStyle,
   type FurTheme,
   type FxStyle,
   type GpuMode,
@@ -45,6 +46,11 @@ const OUTLINE_OPTIONS: Array<{ id: OutlineStyle; label: string }> = [
   { id: 'normal', label: 'Thick' },
   { id: 'thin', label: 'Thin' },
   { id: 'none', label: 'None' },
+];
+const FUR_STYLE_OPTIONS: Array<{ id: FurStyle; label: string }> = [
+  { id: 'smooth', label: 'Smooth' },
+  { id: 'fluffy', label: 'Fluffy' },
+  { id: 'plush', label: 'Plush' },
 ];
 const ACCESSORY_OPTIONS: Array<{ id: AccessoryType; label: string }> = [
   { id: 'none', label: 'None' },
@@ -110,6 +116,7 @@ export const SettingsApp: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const meowFileRef = useRef<HTMLInputElement>(null);
   const purrFileRef = useRef<HTMLInputElement>(null);
@@ -232,6 +239,25 @@ export const SettingsApp: React.FC = () => {
     }
   };
 
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.downloadUrl || !updateInfo.sha256) {
+      if (updateInfo) await handleOpenRelease(updateInfo.releaseUrl);
+      return;
+    }
+    setInstallingUpdate(true);
+    setNotice('Downloading & verifying SHA-256...');
+    try {
+      await invoke('install_update', {
+        url: updateInfo.downloadUrl,
+        sha256: updateInfo.sha256,
+      });
+    } catch (err) {
+      console.error('[SettingsApp] install_update failed:', err);
+      flash(typeof err === 'string' ? err : 'Auto-install failed');
+      setInstallingUpdate(false);
+    }
+  };
+
   const handleExportProfile = () => {
     const payload = JSON.stringify(settings, null, 2);
     const blob = new Blob([payload], { type: 'application/json' });
@@ -333,17 +359,29 @@ export const SettingsApp: React.FC = () => {
               <span>Current version v{updateInfo.currentVersion}</span>
             </div>
             <div className="win-update-actions">
-              <button
-                type="button"
-                className="win-btn win-btn-accent"
-                onClick={() => handleOpenRelease(updateInfo.downloadUrl ?? updateInfo.releaseUrl)}
-              >
-                <Download size={12} /> Download
-              </button>
+              {updateInfo.downloadUrl && updateInfo.sha256 ? (
+                <button
+                  type="button"
+                  className="win-btn win-btn-accent"
+                  onClick={handleInstallUpdate}
+                  disabled={installingUpdate}
+                >
+                  <Download size={12} /> {installingUpdate ? 'Installing...' : 'Update & Restart'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="win-btn win-btn-accent"
+                  onClick={() => handleOpenRelease(updateInfo.releaseUrl)}
+                >
+                  <Download size={12} /> Release Page
+                </button>
+              )}
               <button
                 type="button"
                 className="win-btn"
                 onClick={() => setUpdateInfo(null)}
+                disabled={installingUpdate}
               >
                 Later
               </button>
@@ -479,6 +517,20 @@ export const SettingsApp: React.FC = () => {
                 </label>
               </div>
             )}
+
+            <div className="win-field-label">Fur Texture</div>
+            <div className="win-segmented">
+              {FUR_STYLE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`win-seg-btn ${settings.furStyle === opt.id ? 'is-active' : ''}`}
+                  onClick={() => patch({ furStyle: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             <div className="win-field-label">Accessory</div>
             <div className="win-pill-grid">
@@ -616,6 +668,25 @@ export const SettingsApp: React.FC = () => {
               />
               <span className="win-hint">Move left and right gently to trigger a belly rub</span>
             </label>
+
+            <ToggleRow
+              label="Typing Rhythm (Bongo Tap)"
+              desc="Taps paws to your typing rhythm (zero keylogging)"
+              checked={settings.typingRhythm}
+              onChange={() => patch({ typingRhythm: !settings.typingRhythm })}
+            />
+            <ToggleRow
+              label="Window Perching"
+              desc="Walks to the active window title bar when idle"
+              checked={settings.windowPerch}
+              onChange={() => patch({ windowPerch: !settings.windowPerch })}
+            />
+            <ToggleRow
+              label="Music Beat Bounce"
+              desc="Bobs gently to system output volume peak (no recording)"
+              checked={settings.musicBounce}
+              onChange={() => patch({ musicBounce: !settings.musicBounce })}
+            />
 
             <ToggleRow
               label="Sleep When Idle"
@@ -791,7 +862,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.2.1 · MIT</span>
+              <span className="win-ver-badge">v1.3.0 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>

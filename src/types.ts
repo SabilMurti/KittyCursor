@@ -5,6 +5,7 @@ export type OutlineStyle = 'normal' | 'thin' | 'none';
 export type ToyMode = 'none' | 'yarn' | 'mouse';
 export type ShellCursorMode = 'cat' | 'os' | 'off';
 export type GpuMode = 'auto' | 'high' | 'eco';
+export type FurStyle = 'smooth' | 'fluffy' | 'plush';
 
 export interface CatSettings {
   enabled: boolean;
@@ -23,9 +24,13 @@ export interface CatSettings {
   furTheme: FurTheme;
   customFurHex: string;     // #RRGGBB
   customStripeHex: string;  // #RRGGBB
+  furStyle: FurStyle;
   accessory: AccessoryType;
   outlineStyle: OutlineStyle;
   toyMode: ToyMode;
+  typingRhythm: boolean;
+  windowPerch: boolean;
+  musicBounce: boolean;
   pomodoroEnabled: boolean;
   pomodoroMins: number;     // 5 .. 90
   sfxEnabled: boolean;
@@ -48,7 +53,13 @@ export interface UpdateInfo {
   updateAvailable: boolean;
   releaseUrl: string;
   downloadUrl: string | null;
+  sha256: string | null;
   notes: string;
+}
+
+export interface PerchTarget {
+  x: number;
+  y: number;
 }
 
 export const DEFAULT_SETTINGS: CatSettings = {
@@ -68,9 +79,13 @@ export const DEFAULT_SETTINGS: CatSettings = {
   furTheme: 'orange',
   customFurHex: '#ee8e35',
   customStripeHex: '#c55f14',
+  furStyle: 'fluffy',
   accessory: 'none',
   outlineStyle: 'normal',
   toyMode: 'none',
+  typingRhythm: true,
+  windowPerch: true,
+  musicBounce: false,
   pomodoroEnabled: false,
   pomodoroMins: 25,
   sfxEnabled: true,
@@ -252,3 +267,4 @@ export const EVT_WHEEL_DOWN = 1 << 4;
 export const EVT_WHEEL_UP = 1 << 5;
 export const EVT_DBLCLICK = 1 << 6;
 export const EVT_VOLUME = 1 << 7;
+export const EVT_TYPE_TAP = 1 << 8;
