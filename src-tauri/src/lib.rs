@@ -28,8 +28,15 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
     );
     let _ = app.emit("settings-changed", s.clone());
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = if s.enabled { overlay.show() } else { overlay.hide() };
-        let _ = overlay.set_ignore_cursor_events(true);
+        if s.enabled {
+            let _ = overlay.show();
+            let _ = overlay.set_always_on_top(true);
+            let _ = overlay.set_ignore_cursor_events(true);
+            win_input::raise_overlay_topmost();
+            win_input::force_emit_cursor();
+        } else {
+            let _ = overlay.hide();
+        }
     }
 }
 

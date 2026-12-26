@@ -118,6 +118,8 @@ mod imp {
         fn GetForegroundWindow() -> *mut c_void;
         fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
         fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
         fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
         fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
     }
@@ -130,6 +132,7 @@ mod imp {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentThreadId() -> u32;
+        fn GetCurrentProcessId() -> u32;
         fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
     }
 
@@ -138,8 +141,11 @@ mod imp {
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: i32 = 0x00C00000;
 
-    const QUNS_BUSY: i32 = 2;
+    // Note: intentionally exclude QUNS_BUSY (2) because Windows 11 reports QUNS_BUSY even on
+    // normal desktops with DND/Focus Assist or floating notch/overlay widgets!
     const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
     const QUNS_PRESENTATION_MODE: i32 = 4;
 
@@ -197,6 +203,7 @@ mod imp {
     static AUTO_HIDE_FULLSCREEN: AtomicBool = AtomicBool::new(true);
     static TEMP_RESTORED: AtomicBool = AtomicBool::new(false);
     static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static FORCE_EMIT: AtomicBool = AtomicBool::new(false);
     static OVERLAY_HWND: AtomicU64 = AtomicU64::new(0);
     static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
     static CURSOR_X: AtomicI32 = AtomicI32::new(0);
@@ -264,11 +271,16 @@ mod imp {
         )
     }
 
+    pub fn force_emit_cursor() {
+        FORCE_EMIT.store(true, Ordering::SeqCst);
+        raise_overlay_topmost();
+    }
+
     fn is_fullscreen_foreground(fg_opt: Option<*mut c_void>, cls: &str) -> bool {
         unsafe {
             let mut quns: i32 = 0;
             if SHQueryUserNotificationState(&mut quns) == 0
-                && matches!(quns, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+                && matches!(quns, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
             {
                 return true;
             }
@@ -279,10 +291,21 @@ mod imp {
             if ov != 0 && (fg as u64) == ov {
                 return false;
             }
+            // Never treat our own Settings/Overlay windows as fullscreen apps
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, &mut pid);
+            if pid == GetCurrentProcessId() {
+                return false;
+            }
             // Ignore desktop wallpaper & shell surfaces
             if matches!(cls, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
                 || is_shell_class(cls)
             {
+                return false;
+            }
+            // Only real captionless/borderless windows (exclusive games, F11/YouTube fullscreen)
+            let style = GetWindowLongW(fg, GWL_STYLE);
+            if (style & WS_CAPTION) != 0 {
                 return false;
             }
             let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
@@ -322,6 +345,7 @@ mod imp {
         TEMP_RESTORED.store(false, Ordering::SeqCst);
         if !auto_hide_fullscreen {
             FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+            FORCE_EMIT.store(true, Ordering::SeqCst);
         }
         apply_os_cursor_blank(hidden, keep_ibeam);
     }
@@ -585,7 +609,12 @@ mod imp {
                         }
                     }
 
-                    if !fs_hidden && (x != last_x || y != last_y || events != 0) {
+                    let forced = FORCE_EMIT.swap(false, Ordering::SeqCst);
+                    if forced {
+                        let fs_now = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
+                        let _ = app.emit_to("overlay", "fullscreen-changed", fs_now);
+                    }
+                    if !fs_hidden && (forced || x != last_x || y != last_y || events != 0) {
                         last_x = x;
                         last_y = y;
                         let ox = ORIGIN_X.load(Ordering::Relaxed);
@@ -625,10 +654,12 @@ mod imp {
     }
     pub fn set_overlay_origin(_x: i32, _y: i32) {}
     pub fn set_overlay_hwnd(_raw: isize) {}
+    pub fn raise_overlay_topmost() {}
+    pub fn force_emit_cursor() {}
     pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _restore_on_shell: bool, _auto_hide_fullscreen: bool) {}
     pub fn restore_os_cursor() {}
     pub fn start(_app: AppHandle, _sf: f64, _on_hotkey: impl Fn(isize) + Send + Sync + 'static) {}
     pub fn stop() {}
 }
 
-pub use imp::{restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop, virtual_bounds};
+pub use imp::{force_emit_cursor, raise_overlay_topmost, restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop, virtual_bounds};
