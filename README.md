@@ -20,7 +20,7 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
   - Low-overhead lock-free `WH_MOUSE_LL` + `WH_KEYBOARD_LL` hooks with zero cursor stall.
   - Native cursor blanking (`SetSystemCursor`) with optional `Keep I-Beam` for typing.
   - Automatic cursor restoration via `SPI_SETCURSORS` on disable, exit, `Ctrl+C`, panic, and uninstall.
-  - Automatic temporary cursor restore on Windows 11 shell overlays (`Alt+Tab`, `Win+V`, Start Menu, tray overflow, Quick Settings).
+  - **Animated `.ani` hardware cursor over Windows shell overlays** (`Alt+Tab`, `Win+V` Clipboard History, Start Menu, Quick Settings, tray overflow, and Task Manager) — real 48×48 32-bit animated cursors rendered directly from `cat_cursor_hq.glb` for all 6 fur presets, loaded via documented Win32 `LoadCursorFromFileW` + `SetSystemCursor` (no certificate, Admin, or undocumented band APIs required!). Configurable as `Kucing (.ani) | Panah OS | Mati`.
   - **Fullscreen auto-hide** (`SHQueryUserNotificationState` + monitor rect check) pauses WebGL and restores the native cursor during games and fullscreen video.
   - **Dynamic multi-monitor bounds** automatically reposition and resize the overlay when displays change.
   - Neutral **Windows 11 Fluent** settings window (automatic Light/Dark mode, responsive 1–2 column layout, JSON profile export/import).
@@ -59,7 +59,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.0.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.1.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -75,7 +75,9 @@ Windows requires `uiAccess="true"` executables to be digitally signed by a local
 .\scripts\setup-uiaccess.ps1 -Uninstall
 ```
 
-> **Windows 11 note:** Even with documented `uiAccess="true"`, Immersive Shell surfaces (`Alt+Tab`, `Win+V` Clipboard History, Start Menu) live in protected OS bands unless created with undocumented APIs. KittyCursor intentionally avoids undocumented band hacks and instead automatically restores the native OS cursor whenever those shell overlays take focus.
+> **Windows 11 Shell Overlays (`Alt+Tab`, `Win+V`, Start Menu, Task Manager):** Windows places Immersive Shell surfaces above normal `HWND_TOPMOST` windows. Rather than relying on undocumented band hacks, KittyCursor **automatically swaps to a real 48×48 animated `.ani` hardware cat cursor** rendered from the same 3D model so the cat stays visible above *every* Windows layer with 100% official APIs — zero Admin, zero certificates, and zero antivirus warnings. Optional `setup-uiaccess.ps1` remains available if you also want the full 3D overlay above elevated apps.
+
+![KittyCursor animated .ani shell cursors for Alt+Tab and Win+V](docs/screenshots/shell-cursors-preview.png)
 
 ## Build from Source
 

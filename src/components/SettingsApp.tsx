@@ -18,6 +18,7 @@ import {
   type FurTheme,
   type FxStyle,
   type OutlineStyle,
+  type ShellCursorMode,
   type ToyMode,
 } from '../types';
 
@@ -50,6 +51,11 @@ const TOY_OPTIONS: Array<{ id: ToyMode; label: string }> = [
   { id: 'none', label: 'Mati' },
   { id: 'yarn', label: 'Benang' },
   { id: 'mouse', label: 'Tikus' },
+];
+const SHELL_CURSOR_OPTIONS: Array<{ id: ShellCursorMode; label: string }> = [
+  { id: 'cat', label: 'Kucing (.ani)' },
+  { id: 'os', label: 'Panah OS' },
+  { id: 'off', label: 'Mati' },
 ];
 const PREVIEW_ANIMS: Array<{ id: string; label: string }> = [
   { id: 'left_paw', label: 'Slap' },
@@ -120,6 +126,9 @@ export const SettingsApp: React.FC = () => {
     const next = { ...settings, ...partial };
     if (partial.fxStyle !== undefined) {
       next.fxEnabled = partial.fxStyle !== 'off';
+    }
+    if (partial.shellCursorMode !== undefined) {
+      next.restoreOnShell = partial.shellCursorMode !== 'off';
     }
     setSettings(next);
     try {
@@ -265,12 +274,22 @@ export const SettingsApp: React.FC = () => {
                 checked={settings.keepIbeam}
                 onChange={() => patch({ keepIbeam: !settings.keepIbeam })}
               />
-              <ToggleRow
-                label="Pulihkan di Alt+Tab / Win+V"
-                desc="Tampilkan kursor asli otomatis pada menu shell Windows"
-                checked={settings.restoreOnShell}
-                onChange={() => patch({ restoreOnShell: !settings.restoreOnShell })}
-              />
+              <div className="win-field-block">
+                <div className="win-field-label">Kursor di Alt+Tab / Win+V / Task Manager</div>
+                <div className="win-segmented">
+                  {SHELL_CURSOR_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`win-seg-btn ${settings.shellCursorMode === opt.id ? 'is-active' : ''}`}
+                      onClick={() => patch({ shellCursorMode: opt.id })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="win-hint">Pakai hardware cursor .ani kucing resmi agar muncul di atas semua shell Windows tanpa sertifikat/Admin</span>
+              </div>
               <ToggleRow
                 label="Auto-hide Game / Video Fullscreen"
                 desc="Hemat GPU & kembalikan kursor saat mode layar penuh"

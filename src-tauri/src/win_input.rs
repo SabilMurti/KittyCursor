@@ -113,6 +113,7 @@ mod imp {
             pv_xor_plane: *const u8,
         ) -> *mut c_void;
         fn SetSystemCursor(hcur: *mut c_void, id: u32) -> i32;
+        fn LoadCursorFromFileW(lp_file_name: *const u16) -> *mut c_void;
         fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
         fn SetWindowPos(hwnd: *mut c_void, insert_after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn GetForegroundWindow() -> *mut c_void;
@@ -199,9 +200,13 @@ mod imp {
     static OS_CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
     static WANT_HIDE_OS: AtomicBool = AtomicBool::new(false);
     static KEEP_IBEAM: AtomicBool = AtomicBool::new(true);
-    static RESTORE_ON_SHELL: AtomicBool = AtomicBool::new(true);
     static AUTO_HIDE_FULLSCREEN: AtomicBool = AtomicBool::new(true);
-    static TEMP_RESTORED: AtomicBool = AtomicBool::new(false);
+    // 0 = off, 1 = os arrow, 2 = animated cat .ani hardware cursor
+    static SHELL_CURSOR_MODE: AtomicU32 = AtomicU32::new(2);
+    // 0=orange, 1=black, 2=cream, 3=calico, 4=gray, 5=white
+    static SHELL_THEME_IDX: AtomicU32 = AtomicU32::new(0);
+    // 0 = normal (blank for WebGL overlay), 1 = native OS arrow, 2 = shell cat .ani
+    static ACTIVE_SWAP_STATE: AtomicU32 = AtomicU32::new(0);
     static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
     static FORCE_EMIT: AtomicBool = AtomicBool::new(false);
     static OVERLAY_HWND: AtomicU64 = AtomicU64::new(0);
@@ -213,6 +218,51 @@ mod imp {
     static EVENT_FLAGS: AtomicU32 = AtomicU32::new(0);
     static LAST_LDOWN_MS: AtomicU64 = AtomicU64::new(0);
     static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+    const CURSOR_ANI_ORANGE: &[u8] = include_bytes!("../cursors/orange.ani");
+    const CURSOR_ANI_BLACK: &[u8] = include_bytes!("../cursors/black.ani");
+    const CURSOR_ANI_CREAM: &[u8] = include_bytes!("../cursors/cream.ani");
+    const CURSOR_ANI_CALICO: &[u8] = include_bytes!("../cursors/calico.ani");
+    const CURSOR_ANI_GRAY: &[u8] = include_bytes!("../cursors/gray.ani");
+    const CURSOR_ANI_WHITE: &[u8] = include_bytes!("../cursors/white.ani");
+
+    fn theme_to_idx(theme: &str) -> u32 {
+        match theme {
+            "black" => 1,
+            "cream" => 2,
+            "calico" => 3,
+            "gray" => 4,
+            "white" => 5,
+            _ => 0,
+        }
+    }
+
+    fn theme_asset(idx: u32) -> (&'static str, &'static [u8]) {
+        match idx {
+            1 => ("black.ani", CURSOR_ANI_BLACK),
+            2 => ("cream.ani", CURSOR_ANI_CREAM),
+            3 => ("calico.ani", CURSOR_ANI_CALICO),
+            4 => ("gray.ani", CURSOR_ANI_GRAY),
+            5 => ("white.ani", CURSOR_ANI_WHITE),
+            _ => ("orange.ani", CURSOR_ANI_ORANGE),
+        }
+    }
+
+    fn ensure_shell_ani_path(idx: u32) -> Option<std::path::PathBuf> {
+        let (file, bytes) = theme_asset(idx);
+        let dir = crate::settings::config_dir()?.join("cursors");
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(file);
+        let need_write = std::fs::metadata(&path)
+            .map(|m| m.len() != bytes.len() as u64)
+            .unwrap_or(true);
+        if need_write {
+            let tmp = dir.join(format!("{file}.tmp"));
+            std::fs::write(&tmp, bytes).ok()?;
+            let _ = std::fs::rename(&tmp, &path);
+        }
+        Some(path)
+    }
 
     unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
         restore_os_cursor();
@@ -256,7 +306,8 @@ mod imp {
     }
 
     fn is_shell_class(cls: &str) -> bool {
-        // Alt+Tab, Win+V Clipboard History, Emoji picker, Start Menu, Search, Taskbar, Tray Overflow, Quick Settings
+        // Alt+Tab, Win+V Clipboard History, Emoji picker, Start Menu, Search, Taskbar,
+        // Tray Overflow, Quick Settings, and Task Manager (elevated UIPI surface!)
         matches!(
             cls,
             "MultitaskingViewFrame"
@@ -268,6 +319,7 @@ mod imp {
                 | "ControlCenterWindow"
                 | "TaskListThumbnailWnd"
                 | "ForegroundStaging"
+                | "TaskManagerWindow"
         )
     }
 
@@ -331,23 +383,58 @@ mod imp {
     }
 
     /// Safely replaces Windows system cursors with blank 32x32 cursors while active.
-    /// Restored instantaneously via SPI_SETCURSORS (zero permanent registry modifications!).
+    /// Switches to real hardware .ani cat cursors on Alt+Tab / Win+V / Start Menu / Task Manager!
+    /// Always restored instantaneously via SPI_SETCURSORS (zero permanent registry modifications!).
     pub fn set_os_cursor_policy(
         hidden: bool,
         keep_ibeam: bool,
-        restore_on_shell: bool,
+        shell_cursor_mode: &str,
+        fur_theme: &str,
         auto_hide_fullscreen: bool,
     ) {
+        let mode_code = match shell_cursor_mode {
+            "off" => 0,
+            "os" => 1,
+            _ => 2,
+        };
         WANT_HIDE_OS.store(hidden, Ordering::SeqCst);
         KEEP_IBEAM.store(keep_ibeam, Ordering::SeqCst);
-        RESTORE_ON_SHELL.store(restore_on_shell, Ordering::SeqCst);
+        SHELL_CURSOR_MODE.store(mode_code, Ordering::SeqCst);
+        SHELL_THEME_IDX.store(theme_to_idx(fur_theme), Ordering::SeqCst);
         AUTO_HIDE_FULLSCREEN.store(auto_hide_fullscreen, Ordering::SeqCst);
-        TEMP_RESTORED.store(false, Ordering::SeqCst);
+        ACTIVE_SWAP_STATE.store(0, Ordering::SeqCst);
         if !auto_hide_fullscreen {
             FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
             FORCE_EMIT.store(true, Ordering::SeqCst);
         }
         apply_os_cursor_blank(hidden, keep_ibeam);
+    }
+
+    fn apply_shell_cat_cursor(keep_ibeam: bool) {
+        let idx = SHELL_THEME_IDX.load(Ordering::Relaxed);
+        let Some(path) = ensure_shell_ani_path(idx) else {
+            restore_os_cursor();
+            return;
+        };
+        let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+        wide.push(0);
+
+        unsafe {
+            SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
+            let mut ids = vec![OCR_NORMAL, OCR_HAND, OCR_UP, OCR_CROSS, OCR_SIZEALL, OCR_NO, OCR_WAIT, OCR_APPSTARTING];
+            if !keep_ibeam {
+                ids.push(OCR_IBEAM);
+            }
+            let mut applied = false;
+            for id in ids {
+                let hcur = LoadCursorFromFileW(wide.as_ptr());
+                if !hcur.is_null() {
+                    SetSystemCursor(hcur, id);
+                    applied = true;
+                }
+            }
+            OS_CURSOR_HIDDEN.store(applied, Ordering::SeqCst);
+        }
     }
 
     fn apply_os_cursor_blank(hidden: bool, keep_ibeam: bool) {
@@ -564,7 +651,8 @@ mod imp {
                     // Poll Windows shell overlays (~64ms) & fullscreen game/video (~256ms)
                     if ticks % 4 == 0 {
                         let (fg, cls) = foreground_class();
-                        let on_shell = RESTORE_ON_SHELL.load(Ordering::Relaxed) && is_shell_class(&cls);
+                        let shell_mode = SHELL_CURSOR_MODE.load(Ordering::Relaxed);
+                        let on_shell = shell_mode != 0 && is_shell_class(&cls);
                         let mut is_fs = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
 
                         if ticks % 16 == 0 {
@@ -578,14 +666,23 @@ mod imp {
                         }
 
                         if WANT_HIDE_OS.load(Ordering::Relaxed) {
-                            let need_native = on_shell || is_fs;
-                            let temp = TEMP_RESTORED.load(Ordering::Relaxed);
-                            if need_native && !temp {
-                                TEMP_RESTORED.store(true, Ordering::SeqCst);
-                                restore_os_cursor();
-                            } else if !need_native && temp {
-                                TEMP_RESTORED.store(false, Ordering::SeqCst);
-                                apply_os_cursor_blank(true, KEEP_IBEAM.load(Ordering::Relaxed));
+                            // Desired hardware cursor state: 0=blank(WebGL cat), 1=native OS arrow, 2=animated cat .ani
+                            let desired: u32 = if is_fs {
+                                1
+                            } else if on_shell {
+                                shell_mode
+                            } else {
+                                0
+                            };
+                            let cur = ACTIVE_SWAP_STATE.load(Ordering::Relaxed);
+                            if desired != cur {
+                                ACTIVE_SWAP_STATE.store(desired, Ordering::SeqCst);
+                                let keep_i = KEEP_IBEAM.load(Ordering::Relaxed);
+                                match desired {
+                                    1 => restore_os_cursor(),
+                                    2 => apply_shell_cat_cursor(keep_i),
+                                    _ => apply_os_cursor_blank(true, keep_i),
+                                }
                             }
                         }
                     }
@@ -656,7 +753,7 @@ mod imp {
     pub fn set_overlay_hwnd(_raw: isize) {}
     pub fn raise_overlay_topmost() {}
     pub fn force_emit_cursor() {}
-    pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _restore_on_shell: bool, _auto_hide_fullscreen: bool) {}
+    pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _shell_cursor_mode: &str, _fur_theme: &str, _auto_hide_fullscreen: bool) {}
     pub fn restore_os_cursor() {}
     pub fn start(_app: AppHandle, _sf: f64, _on_hotkey: impl Fn(isize) + Send + Sync + 'static) {}
     pub fn stop() {}

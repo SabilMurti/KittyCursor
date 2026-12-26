@@ -8,7 +8,8 @@ pub struct CatSettings {
     pub enabled: bool,
     pub hide_os_cursor: bool,       // blanks Windows cursor via SetSystemCursor & restores via SPI_SETCURSORS
     pub keep_ibeam: bool,           // keeps text I-beam cursor visible for comfortable typing/coding
-    pub restore_on_shell: bool,     // temporarily shows OS cursor on Alt+Tab / Win+V / Start Menu
+    pub restore_on_shell: bool,     // legacy compat (synced with shell_cursor_mode != "off")
+    pub shell_cursor_mode: String,  // "cat" | "os" | "off" (Alt+Tab / Win+V / Start / Task Manager)
     pub auto_hide_fullscreen: bool, // auto-hides & pauses WebGL in fullscreen games / video
     pub scale: f32,                 // 0.30 .. 1.80
     pub opacity: f32,               // 0.35 .. 1.0
@@ -44,6 +45,7 @@ impl Default for CatSettings {
             hide_os_cursor: true,
             keep_ibeam: true,
             restore_on_shell: true,
+            shell_cursor_mode: "cat".to_string(),
             auto_hide_fullscreen: true,
             scale: 0.70,
             opacity: 1.0,
@@ -114,6 +116,14 @@ impl CatSettings {
         if !matches!(self.toy_mode.as_str(), "none" | "yarn" | "mouse") {
             self.toy_mode = "none".to_string();
         }
+        if !matches!(self.shell_cursor_mode.as_str(), "cat" | "os" | "off") {
+            self.shell_cursor_mode = if self.restore_on_shell {
+                "cat".to_string()
+            } else {
+                "off".to_string()
+            };
+        }
+        self.restore_on_shell = self.shell_cursor_mode != "off";
         if !matches!(self.fx_style.as_str(), "minimal" | "soft" | "off") {
             self.fx_style = "minimal".to_string();
         }

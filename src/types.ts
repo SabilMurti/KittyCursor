@@ -3,12 +3,14 @@ export type FxStyle = 'minimal' | 'soft' | 'off';
 export type AccessoryType = 'none' | 'bow' | 'hat' | 'glasses' | 'collar';
 export type OutlineStyle = 'normal' | 'thin' | 'none';
 export type ToyMode = 'none' | 'yarn' | 'mouse';
+export type ShellCursorMode = 'cat' | 'os' | 'off';
 
 export interface CatSettings {
   enabled: boolean;
   hideOsCursor: boolean;
   keepIbeam: boolean;
   restoreOnShell: boolean;
+  shellCursorMode: ShellCursorMode;
   autoHideFullscreen: boolean;
   scale: number;            // 0.30 .. 1.80
   opacity: number;          // 0.35 .. 1.0
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: CatSettings = {
   hideOsCursor: true,
   keepIbeam: true,
   restoreOnShell: true,
+  shellCursorMode: 'cat',
   autoHideFullscreen: true,
   scale: 0.70,
   opacity: 1.0,

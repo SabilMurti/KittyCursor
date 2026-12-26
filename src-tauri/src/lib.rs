@@ -23,7 +23,8 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
     win_input::set_os_cursor_policy(
         s.enabled && s.hide_os_cursor,
         s.keep_ibeam,
-        s.restore_on_shell,
+        &s.shell_cursor_mode,
+        &s.fur_theme,
         s.auto_hide_fullscreen,
     );
     let _ = app.emit("settings-changed", s.clone());
@@ -143,7 +144,8 @@ fn restore_cursor_now(app: AppHandle, state: State<'_, AppState>) {
     win_input::set_os_cursor_policy(
         false,
         next.keep_ibeam,
-        next.restore_on_shell,
+        &next.shell_cursor_mode,
+        &next.fur_theme,
         next.auto_hide_fullscreen,
     );
     let _ = app.emit("settings-changed", next);
@@ -312,7 +314,8 @@ pub fn run() {
             win_input::set_os_cursor_policy(
                 initial.enabled && initial.hide_os_cursor,
                 initial.keep_ibeam,
-                initial.restore_on_shell,
+                &initial.shell_cursor_mode,
+                &initial.fur_theme,
                 initial.auto_hide_fullscreen,
             );
 

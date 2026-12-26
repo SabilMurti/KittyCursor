@@ -541,6 +541,17 @@ body.settings-body {
   margin-bottom: -6px;
 }
 
+.win-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 4px 4px;
+}
+
+.win-field-block .win-field-label {
+  margin-bottom: 0;
+}
+
 .win-toggle-list {
   display: flex;
   flex-direction: column;
