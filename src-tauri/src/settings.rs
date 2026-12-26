@@ -1,0 +1,211 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CatSettings {
+    pub enabled: bool,
+    pub hide_os_cursor: bool,       // blanks Windows cursor via SetSystemCursor & restores via SPI_SETCURSORS
+    pub keep_ibeam: bool,           // keeps text I-beam cursor visible for comfortable typing/coding
+    pub restore_on_shell: bool,     // temporarily shows OS cursor on Alt+Tab / Win+V / Start Menu
+    pub auto_hide_fullscreen: bool, // auto-hides & pauses WebGL in fullscreen games / video
+    pub scale: f32,                 // 0.30 .. 1.80
+    pub opacity: f32,               // 0.35 .. 1.0
+    pub speed: f32,                 // 0.5 .. 1.8 spring agility
+    pub tilt_strength: f32,         // 0.0 .. 1.0 (3D turn bank & pitch)
+    pub offset_px: f32,             // 0 .. 48 distance from cursor tip
+    pub pet_sensitivity: f32,       // 0.5 .. 1.8 (back-and-forth petting trigger)
+    pub idle_secs: f32,             // 4.0 .. 30.0 (seconds before sitting/sleeping)
+    pub fur_theme: String,          // "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
+    pub custom_fur_hex: String,     // #RRGGBB
+    pub custom_stripe_hex: String,  // #RRGGBB
+    pub accessory: String,          // "none" | "bow" | "hat" | "glasses" | "collar"
+    pub outline_style: String,      // "normal" | "thin" | "none"
+    pub toy_mode: String,           // "none" | "yarn" | "mouse"
+    pub pomodoro_enabled: bool,
+    pub pomodoro_mins: f32,         // 5.0 .. 90.0
+    pub sfx_enabled: bool,
+    pub sfx_volume: f32,            // 0.0 .. 1.0
+    pub custom_meow_sfx: bool,
+    pub custom_purr_sfx: bool,
+    pub fx_enabled: bool,           // master effects toggle
+    pub fx_style: String,           // "minimal" | "soft" | "off"
+    pub show_hotspot: bool,         // tiny dot at mouse tip
+    pub show_bones: bool,           // debug skeleton overlay
+    pub sleep_enabled: bool,        // sit -> stretch -> lie down -> sleep when idle
+    pub auto_start: bool,           // Windows HKCU Run entry
+}
+
+impl Default for CatSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hide_os_cursor: true,
+            keep_ibeam: true,
+            restore_on_shell: true,
+            auto_hide_fullscreen: true,
+            scale: 0.70,
+            opacity: 1.0,
+            speed: 1.0,
+            tilt_strength: 0.8,
+            offset_px: 22.0,
+            pet_sensitivity: 1.0,
+            idle_secs: 8.0,
+            fur_theme: "orange".to_string(),
+            custom_fur_hex: "#ee8e35".to_string(),
+            custom_stripe_hex: "#c55f14".to_string(),
+            accessory: "none".to_string(),
+            outline_style: "normal".to_string(),
+            toy_mode: "none".to_string(),
+            pomodoro_enabled: false,
+            pomodoro_mins: 25.0,
+            sfx_enabled: true,
+            sfx_volume: 0.5,
+            custom_meow_sfx: false,
+            custom_purr_sfx: false,
+            fx_enabled: true,
+            fx_style: "minimal".to_string(),
+            show_hotspot: true,
+            show_bones: false,
+            sleep_enabled: true,
+            auto_start: false,
+        }
+    }
+}
+
+fn sanitize_hex(val: &str, fallback: &str) -> String {
+    let s = val.trim();
+    if s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        s.to_ascii_lowercase()
+    } else {
+        fallback.to_string()
+    }
+}
+
+impl CatSettings {
+    pub fn sanitized(mut self) -> Self {
+        self.scale = self.scale.clamp(0.30, 1.80);
+        self.opacity = self.opacity.clamp(0.35, 1.0);
+        self.speed = self.speed.clamp(0.5, 1.8);
+        self.tilt_strength = self.tilt_strength.clamp(0.0, 1.0);
+        self.offset_px = self.offset_px.clamp(0.0, 48.0);
+        self.pet_sensitivity = self.pet_sensitivity.clamp(0.5, 1.8);
+        self.idle_secs = self.idle_secs.clamp(4.0, 30.0);
+        self.pomodoro_mins = self.pomodoro_mins.clamp(5.0, 90.0);
+        self.sfx_volume = self.sfx_volume.clamp(0.0, 1.0);
+        if !matches!(
+            self.fur_theme.as_str(),
+            "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
+        ) {
+            self.fur_theme = "orange".to_string();
+        }
+        self.custom_fur_hex = sanitize_hex(&self.custom_fur_hex, "#ee8e35");
+        self.custom_stripe_hex = sanitize_hex(&self.custom_stripe_hex, "#c55f14");
+        if !matches!(
+            self.accessory.as_str(),
+            "none" | "bow" | "hat" | "glasses" | "collar"
+        ) {
+            self.accessory = "none".to_string();
+        }
+        if !matches!(self.outline_style.as_str(), "normal" | "thin" | "none") {
+            self.outline_style = "normal".to_string();
+        }
+        if !matches!(self.toy_mode.as_str(), "none" | "yarn" | "mouse") {
+            self.toy_mode = "none".to_string();
+        }
+        if !matches!(self.fx_style.as_str(), "minimal" | "soft" | "off") {
+            self.fx_style = "minimal".to_string();
+        }
+        self.fx_enabled = self.fx_style != "off";
+        self
+    }
+}
+
+pub fn config_dir() -> Option<PathBuf> {
+    let base = dirs::config_dir()?;
+    Some(base.join("CatCursor"))
+}
+
+pub fn settings_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("settings.json"))
+}
+
+pub fn sfx_dir() -> Option<PathBuf> {
+    Some(config_dir()?.join("sfx"))
+}
+
+pub fn find_custom_sfx_file(kind: &str) -> Option<PathBuf> {
+    if !matches!(kind, "meow" | "purr") {
+        return None;
+    }
+    let dir = sfx_dir()?;
+    for ext in ["wav", "mp3", "ogg", "m4a"] {
+        let candidate = dir.join(format!("{kind}.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub fn load_settings() -> CatSettings {
+    let Some(path) = settings_path() else {
+        return CatSettings::default();
+    };
+    let mut cfg = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CatSettings>(&raw).ok())
+        .map(CatSettings::sanitized)
+        .unwrap_or_default();
+    cfg.custom_meow_sfx = find_custom_sfx_file("meow").is_some();
+    cfg.custom_purr_sfx = find_custom_sfx_file("purr").is_some();
+    cfg
+}
+
+pub fn save_settings(settings: &CatSettings) -> Result<(), String> {
+    let path = settings_path().ok_or_else(|| "Unable to resolve config directory".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid settings parent directory".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("Failed creating config dir: {e}"))?;
+
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Failed serializing settings: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| format!("Failed writing temp settings: {e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Failed finalizing settings file: {e}"))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
+    use std::process::Command;
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const APP_NAME: &str = "CatCursor";
+
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("Failed locating exe: {e}"))?;
+        let quoted = format!("\"{}\"", exe.display());
+        let out = Command::new("reg")
+            .args(["add", RUN_KEY, "/v", APP_NAME, "/t", "REG_SZ", "/d", &quoted, "/f"])
+            .output()
+            .map_err(|e| format!("Failed running reg.exe: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "reg add failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    } else {
+        let _ = Command::new("reg")
+            .args(["delete", RUN_KEY, "/v", APP_NAME, "/f"])
+            .output();
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn apply_windows_autostart(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}

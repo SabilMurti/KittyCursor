@@ -1,0 +1,237 @@
+export type FurTheme = 'orange' | 'black' | 'cream' | 'calico' | 'gray' | 'white' | 'custom';
+export type FxStyle = 'minimal' | 'soft' | 'off';
+export type AccessoryType = 'none' | 'bow' | 'hat' | 'glasses' | 'collar';
+export type OutlineStyle = 'normal' | 'thin' | 'none';
+export type ToyMode = 'none' | 'yarn' | 'mouse';
+
+export interface CatSettings {
+  enabled: boolean;
+  hideOsCursor: boolean;
+  keepIbeam: boolean;
+  restoreOnShell: boolean;
+  autoHideFullscreen: boolean;
+  scale: number;            // 0.30 .. 1.80
+  opacity: number;          // 0.35 .. 1.0
+  speed: number;            // 0.5 .. 1.8
+  tiltStrength: number;     // 0.0 .. 1.0
+  offsetPx: number;         // 0 .. 48
+  petSensitivity: number;   // 0.5 .. 1.8
+  idleSecs: number;         // 4 .. 30
+  furTheme: FurTheme;
+  customFurHex: string;     // #RRGGBB
+  customStripeHex: string;  // #RRGGBB
+  accessory: AccessoryType;
+  outlineStyle: OutlineStyle;
+  toyMode: ToyMode;
+  pomodoroEnabled: boolean;
+  pomodoroMins: number;     // 5 .. 90
+  sfxEnabled: boolean;
+  sfxVolume: number;        // 0.0 .. 1.0
+  customMeowSfx: boolean;
+  customPurrSfx: boolean;
+  fxEnabled: boolean;
+  fxStyle: FxStyle;
+  showHotspot: boolean;
+  showBones: boolean;
+  sleepEnabled: boolean;
+  autoStart: boolean;
+}
+
+export const DEFAULT_SETTINGS: CatSettings = {
+  enabled: true,
+  hideOsCursor: true,
+  keepIbeam: true,
+  restoreOnShell: true,
+  autoHideFullscreen: true,
+  scale: 0.70,
+  opacity: 1.0,
+  speed: 1.0,
+  tiltStrength: 0.8,
+  offsetPx: 22,
+  petSensitivity: 1.0,
+  idleSecs: 8,
+  furTheme: 'orange',
+  customFurHex: '#ee8e35',
+  customStripeHex: '#c55f14',
+  accessory: 'none',
+  outlineStyle: 'normal',
+  toyMode: 'none',
+  pomodoroEnabled: false,
+  pomodoroMins: 25,
+  sfxEnabled: true,
+  sfxVolume: 0.5,
+  customMeowSfx: false,
+  customPurrSfx: false,
+  fxEnabled: true,
+  fxStyle: 'minimal',
+  showHotspot: true,
+  showBones: false,
+  sleepEnabled: true,
+  autoStart: false,
+};
+
+export interface FurPalette {
+  label: string;
+  fur: string;
+  shade: string;
+  stripe: string;
+  cream: string;
+  innerEar: string;
+  blush: string;
+  mouth: string;
+  eyeRing: string;
+  pupil: string;
+  nose: string;
+  outline: string;
+  showStripes: number;
+  swatch: string;
+}
+
+export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
+  orange: {
+    label: 'Oranye',
+    fur: '#EE8E35',
+    shade: '#E58328',
+    stripe: '#C55F14',
+    cream: '#FCEBD0',
+    innerEar: '#DC784A',
+    blush: '#F5857A',
+    mouth: '#3B1606',
+    eyeRing: '#FFF3D6',
+    pupil: '#1D0D04',
+    nose: '#F17A80',
+    outline: '#fbf5e9',
+    showStripes: 1.0,
+    swatch: '#EE8E35',
+  },
+  black: {
+    label: 'Tuxedo',
+    fur: '#1b1924',
+    shade: '#121018',
+    stripe: '#292635',
+    cream: '#fbf5e9',
+    innerEar: '#4a3542',
+    blush: '#9c5b69',
+    mouth: '#6b607a',
+    eyeRing: '#f2c14e',
+    pupil: '#0c0a0f',
+    nose: '#f27f84',
+    outline: '#fbf5e9',
+    showStripes: 0.0,
+    swatch: '#1b1924',
+  },
+  cream: {
+    label: 'Krem',
+    fur: '#f2dec0',
+    shade: '#e7cea9',
+    stripe: '#caa174',
+    cream: '#fff9ef',
+    innerEar: '#ebb2a5',
+    blush: '#f59892',
+    mouth: '#6e472b',
+    eyeRing: '#ffffff',
+    pupil: '#2c180c',
+    nose: '#f08b90',
+    outline: '#fbf5e9',
+    showStripes: 0.55,
+    swatch: '#f2dec0',
+  },
+  calico: {
+    label: 'Calico',
+    fur: '#f9f3e8',
+    shade: '#efe5d4',
+    stripe: '#df7b2c',
+    cream: '#fffaf0',
+    innerEar: '#f0aa9e',
+    blush: '#f59d96',
+    mouth: '#4a2818',
+    eyeRing: '#ffffff',
+    pupil: '#22120a',
+    nose: '#f1858d',
+    outline: '#fbf5e9',
+    showStripes: 1.0,
+    swatch: 'linear-gradient(135deg, #f9f3e8 35%, #df7b2c 35% 70%, #2c2420 70%)',
+  },
+  gray: {
+    label: 'Abu',
+    fur: '#9aa3ad',
+    shade: '#86909b',
+    stripe: '#5d6772',
+    cream: '#eceff2',
+    innerEar: '#d6a4ab',
+    blush: '#ec9ca4',
+    mouth: '#2c3038',
+    eyeRing: '#ffffff',
+    pupil: '#161a1f',
+    nose: '#e8959e',
+    outline: '#fbf5e9',
+    showStripes: 0.9,
+    swatch: '#9aa3ad',
+  },
+  white: {
+    label: 'Putih',
+    fur: '#f6f6f7',
+    shade: '#e7e8ec',
+    stripe: '#d7dae0',
+    cream: '#ffffff',
+    innerEar: '#f3b7c0',
+    blush: '#f7a5ae',
+    mouth: '#484a52',
+    eyeRing: '#7dd3fc',
+    pupil: '#1a232e',
+    nose: '#f396a2',
+    outline: '#e5e7eb',
+    showStripes: 0.0,
+    swatch: '#f6f6f7',
+  },
+};
+
+export const OUTLINE_THICKNESS: Record<OutlineStyle, number> = {
+  normal: 0.044,
+  thin: 0.020,
+  none: 0.0,
+};
+
+export function resolvePalette(settings: CatSettings): FurPalette {
+  if (settings.furTheme !== 'custom') {
+    return FUR_PALETTES[settings.furTheme] ?? FUR_PALETTES.orange;
+  }
+  const fur = /^#[0-9a-fA-F]{6}$/.test(settings.customFurHex) ? settings.customFurHex : '#ee8e35';
+  const stripe = /^#[0-9a-fA-F]{6}$/.test(settings.customStripeHex) ? settings.customStripeHex : '#c55f14';
+  const r = parseInt(fur.slice(1, 3), 16);
+  const g = parseInt(fur.slice(3, 5), 16);
+  const b = parseInt(fur.slice(5, 7), 16);
+  const shade = `#${Math.max(0, Math.round(r * 0.9)).toString(16).padStart(2, '0')}${Math.max(0, Math.round(g * 0.9)).toString(16).padStart(2, '0')}${Math.max(0, Math.round(b * 0.9)).toString(16).padStart(2, '0')}`;
+  const isDark = (r * 0.299 + g * 0.587 + b * 0.114) < 90;
+  return {
+    label: 'Custom',
+    fur,
+    shade,
+    stripe,
+    cream: '#fcf5ea',
+    innerEar: '#e39a8e',
+    blush: '#f2958f',
+    mouth: isDark ? '#70657f' : '#3d1e0c',
+    eyeRing: isDark ? '#f2c14e' : '#ffffff',
+    pupil: '#18100c',
+    nose: '#f0828a',
+    outline: '#fbf5e9',
+    showStripes: 0.95,
+    swatch: fur,
+  };
+}
+
+export interface WinCursorSnapshot {
+  x: number;
+  y: number;
+  events: number;
+}
+
+export const EVT_LEFT_DOWN = 1 << 0;
+export const EVT_RIGHT_DOWN = 1 << 1;
+export const EVT_MIDDLE_DOWN = 1 << 2;
+export const EVT_LEFT_UP = 1 << 3;
+export const EVT_WHEEL_DOWN = 1 << 4;
+export const EVT_WHEEL_UP = 1 << 5;
+export const EVT_DBLCLICK = 1 << 6;
+export const EVT_VOLUME = 1 << 7;

@@ -1,0 +1,129 @@
+# CatCursor
+
+An open-source, interactive **3D sticker cat desktop cursor** for Windows built with **Tauri v2**, **Rust**, **React**, and **Three.js**, paired with a live browser playground sharing the exact same renderer.
+
+- **Live Web Playground:** https://sabilmurti.github.io/CatCursor/
+- **Windows Download:** https://github.com/SabilMurti/CatCursor/releases/latest
+- **License:** [MIT](LICENSE)
+
+![CatCursor Web Playground — Light Studio with Orange Tabby & Yarn Ball](docs/screenshots/playground-light.png)
+
+## Features
+
+### Desktop App (Windows 10 / 11)
+- **True 360° Procedural Skeletal Cat:** Smooth, continuous angle tracking with spring follow, turn banking, vertical pitch, and custom toon/cel-shaded GLSL shader with `fwidth()` anti-aliased stripes and die-cut sticker outline.
+- **Snappy Cartoon Animations:** Idle breathing, trot, gallop, left/right/double paw downward slam, directional scroll moves (`scroll_scratch` & `scroll_tail_whip`), drag play-bow, belly-rub petting roll (`purr_turn`), dizzy flop (`spin_fall`), loading spinner, meow, stretch, sit, lie down, sleep, and wake up.
+- **Minimalist Effects & Web Audio SFX:** Airy hairline impact ticks spaced cleanly outside the paw tip (`Minimal | Soft | Off`), synthesized meow/purr/slap/swipe sounds, plus **custom audio upload** (`.wav`, `.mp3`, `.ogg`, `.m4a`, up to 2 MB, magic-byte validated).
+- **Customization & Accessories:** 6 fur presets (`Orange`, `Tuxedo`, `Cream`, `Calico`, `Gray`, `White`) + custom fur/stripe color pickers, 3D mini accessories (`Bow`, `Hat`, `Glasses`, `Collar`), and sticker outline toggle (`Normal | Thin | None`).
+- **Desktop Toys & Reminders:** Interactive bouncing **Yarn Ball** or **Mouse** toy that reacts when the cat bats near it, plus an optional **Pomodoro / break reminder** (`5–90 min`) with chime, meow, and stretch animation.
+- **Windows Integration & Safety:**
+  - Low-overhead lock-free `WH_MOUSE_LL` + `WH_KEYBOARD_LL` hooks with zero cursor stall.
+  - Native cursor blanking (`SetSystemCursor`) with optional `Keep I-Beam` for typing.
+  - Automatic cursor restoration via `SPI_SETCURSORS` on disable, exit, `Ctrl+C`, panic, and uninstall.
+  - Automatic temporary cursor restore on Windows 11 shell overlays (`Alt+Tab`, `Win+V`, Start Menu, tray overflow, Quick Settings).
+  - **Fullscreen auto-hide** (`SHQueryUserNotificationState` + monitor rect check) pauses WebGL and restores the native cursor during games and fullscreen video.
+  - **Dynamic multi-monitor bounds** automatically reposition and resize the overlay when displays change.
+  - Neutral **Windows 11 Fluent** settings window (automatic Light/Dark mode, responsive 1–2 column layout, JSON profile export/import).
+  - System tray quick presets (`Small 50%`, `Medium 70%`, `Large 100%`) and desktop toy toggles.
+
+### Live Web Playground
+Built directly from `CatCursor`'s shared [`CatCursorStage`](src/components/CatCursorStage.tsx) engine (zero Tauri dependencies) — what you test in the browser is the exact same model, shader, animations, toys, and SFX as the Windows app.
+
+![CatCursor Playground — Dark Studio, Calico, Bow, Mouse Toy & Show Bones](docs/screenshots/playground-dark-bones.png)
+
+![CatCursor Playground — Tuxedo, Glasses & Belly Rub Pose](docs/screenshots/playground-belly-rub.png)
+
+## Interactions & Shortcuts
+
+| Input | Action |
+| :--- | :--- |
+| Move mouse | 360° walk / run with spring physics & turn tilt |
+| Left click | Fast left paw downward slam |
+| Right click | Fast right paw downward slam |
+| Middle click / double click | Heavy double paw slam |
+| Scroll down | Downward claw scratch |
+| Scroll up | Horizontal tail whip |
+| Hold + drag | Play-bow drag pose |
+| Rub left-right gently | Belly-rub roll + purr (`elus`) |
+| Shake violently | Dizzy spin & flop |
+| Volume keys (Desktop) | Happy meow + bounce |
+| Idle | Sit → Stretch → Lie down → Sleep |
+
+### Global Hotkeys (Windows)
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+Alt+K` | Open Settings window |
+| `Ctrl+Alt+C` | Toggle cat on/off & restore OS cursor |
+| `Ctrl+Alt+S` | Cycle size presets (`50% → 70% → 100%`) |
+| `Ctrl+Alt+B` | Toggle skeleton bones overlay (`Show Bones`) |
+
+## Installation (Windows)
+
+1. Download **`CatCursor_1.0.0_x64-setup.exe`** (installer) or **`cat-cursor.exe`** (portable) from [Releases](https://github.com/SabilMurti/CatCursor/releases/latest).
+2. Verify the SHA-256 checksum listed in the release notes if desired.
+3. Run the installer or executable. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
+4. Click the **CatCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
+
+### Optional: Local Self-Signed `uiAccess="true"` Setup
+Windows requires `uiAccess="true"` executables to be digitally signed by a locally trusted certificate and installed inside `C:\Program Files\`. An opt-in helper script is provided for users who want the overlay to float above elevated desktop apps (e.g., Task Manager, Admin terminals):
+
+```powershell
+# Run in PowerShell as Administrator
+.\scripts\setup-uiaccess.ps1 -Install
+
+# To completely remove Program Files copy, shortcut, and local cert:
+.\scripts\setup-uiaccess.ps1 -Uninstall
+```
+
+> **Windows 11 note:** Even with documented `uiAccess="true"`, Immersive Shell surfaces (`Alt+Tab`, `Win+V` Clipboard History, Start Menu) live in protected OS bands unless created with undocumented APIs. CatCursor intentionally avoids undocumented band hacks and instead automatically restores the native OS cursor whenever those shell overlays take focus.
+
+## Build from Source
+
+Prerequisites: **Node.js 20+**, **Rust (stable MSVC)**, and **WebView2** (pre-installed on Windows 11).
+
+```bash
+npm install
+
+# Run standalone web playground locally
+npm run dev:web
+
+# Build static web playground -> dist-web/
+npm run build:web
+
+# Build desktop app & NSIS installer -> src-tauri/target/release/
+npx tauri build
+```
+
+## Architecture
+
+```text
+├── public/models/cat_cursor_hq.glb    # Custom rigged 3D cat model
+├── src/
+│   ├── components/
+│   │   ├── CatCursorStage.tsx         # Pure Three.js + DOM engine (shared by desktop & web)
+│   │   ├── DesktopCatOverlay.tsx      # Thin Tauri/Win32 adapter
+│   │   ├── SettingsApp.tsx            # Neutral Windows 11 Fluent settings UI
+│   │   └── PlaygroundApp.tsx          # Public GitHub Pages interactive playground
+│   ├── scene/
+│   │   ├── catMaterials.ts            # Custom GLSL cel/SDF fur shader & sticker outline hull
+│   │   ├── catProceduralAnimator.ts   # Procedural skeletal animation state machine
+│   │   ├── catAccessories.ts          # Bone-attached 3D bow, hat, glasses, collar
+│   │   └── catCursorRig.ts            # Fallback procedural rig & shared state types
+│   ├── utils/catSfx.ts                # Web Audio synth + custom buffer player
+│   └── types.ts                       # Settings schema & palette resolver
+├── src-tauri/
+│   ├── src/
+│   │   ├── lib.rs                     # Tauri commands, tray menu, sandboxed SFX I/O
+│   │   ├── settings.rs                # Sanitized persistent config (%APPDATA%\CatCursor)
+│   │   └── win_input.rs               # WH_MOUSE_LL, WH_KEYBOARD_LL, fullscreen & multi-monitor
+│   ├── app-uiaccess.manifest          # Opt-in uiAccess="true" manifest
+│   └── tauri.conf.json
+├── scripts/
+│   ├── gen-icons.mjs                  # Generates app icons from vector SDF
+│   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
+└── .github/workflows/pages.yml        # Automated GitHub Pages deployment
+```
+
+## Inspiration & Ethics
+
+CatCursor is an independent, clean-room open-source project inspired by interactive desktop sticker-cat cursor concepts. All source code, Rust Win32 integration, GLSL shaders, procedural animation logic, 3D accessories, Web Audio synthesizer, UI, icons, and bundled 3D model were created from scratch and are released under the [MIT License](LICENSE). No proprietary code, binaries, branding, or assets were copied from any third-party commercial application.

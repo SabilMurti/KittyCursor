@@ -1,0 +1,634 @@
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WinCursorSnapshot {
+    pub x: f64,
+    pub y: f64,
+    pub events: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+// Event bit flags drained safely every 16ms outside the WH_MOUSE_LL callback!
+pub const EVT_LEFT_DOWN: u32 = 1 << 0;
+pub const EVT_RIGHT_DOWN: u32 = 1 << 1;
+pub const EVT_MIDDLE_DOWN: u32 = 1 << 2;
+pub const EVT_LEFT_UP: u32 = 1 << 3;
+pub const EVT_WHEEL_DOWN: u32 = 1 << 4;
+pub const EVT_WHEEL_UP: u32 = 1 << 5;
+pub const EVT_DBLCLICK: u32 = 1 << 6;
+pub const EVT_VOLUME: u32 = 1 << 7;
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: *mut c_void,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        pt: Point,
+    }
+
+    #[repr(C)]
+    struct MsllHookStruct {
+        pt: Point,
+        mouse_data: u32,
+        flags: u32,
+        time: u32,
+        dw_extra_info: usize,
+    }
+
+    #[repr(C)]
+    struct KbdllHookStruct {
+        vk_code: u32,
+        scan_code: u32,
+        flags: u32,
+        time: u32,
+        dw_extra_info: usize,
+    }
+
+    type HookProc = Option<unsafe extern "system" fn(i32, usize, isize) -> isize>;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowsHookExW(id_hook: i32, lpfn: HookProc, hmod: *mut c_void, thread_id: u32) -> *mut c_void;
+        fn CallNextHookEx(hhk: *mut c_void, code: i32, w_param: usize, l_param: isize) -> isize;
+        fn UnhookWindowsHookEx(hhk: *mut c_void) -> i32;
+        fn GetMessageW(msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn PostThreadMessageW(thread_id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn RegisterHotKey(hwnd: *mut c_void, id: i32, fs_modifiers: u32, vk: u32) -> i32;
+        fn UnregisterHotKey(hwnd: *mut c_void, id: i32) -> i32;
+        fn GetCursorPos(pt: *mut Point) -> i32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn CreateCursor(
+            h_inst: *mut c_void,
+            x_hot_spot: i32,
+            y_hot_spot: i32,
+            width: i32,
+            height: i32,
+            pv_and_plane: *const u8,
+            pv_xor_plane: *const u8,
+        ) -> *mut c_void;
+        fn SetSystemCursor(hcur: *mut c_void, id: u32) -> i32;
+        fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
+        fn SetWindowPos(hwnd: *mut c_void, insert_after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
+        fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+    const QUNS_BUSY: i32 = 2;
+    const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
+    const QUNS_PRESENTATION_MODE: i32 = 4;
+
+    const WH_MOUSE_LL: i32 = 14;
+    const WH_KEYBOARD_LL: i32 = 13;
+    const WM_QUIT: u32 = 0x0012;
+    const WM_HOTKEY: u32 = 0x0312;
+    const WM_KEYDOWN: usize = 0x0100;
+    const WM_SYSKEYDOWN: usize = 0x0104;
+    const WM_MOUSEMOVE: usize = 0x0200;
+    const WM_LBUTTONDOWN: usize = 0x0201;
+    const WM_LBUTTONUP: usize = 0x0202;
+    const WM_RBUTTONDOWN: usize = 0x0204;
+    const WM_MBUTTONDOWN: usize = 0x0207;
+    const WM_MOUSEWHEEL: usize = 0x020A;
+
+    const VK_VOLUME_MUTE: u32 = 0xAD;
+    const VK_VOLUME_DOWN: u32 = 0xAE;
+    const VK_VOLUME_UP: u32 = 0xAF;
+
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const MOD_NOREPEAT: u32 = 0x4000;
+    const VK_B: u32 = 0x42;
+    const VK_C: u32 = 0x43;
+    const VK_K: u32 = 0x4B;
+    const VK_S: u32 = 0x53;
+
+    const HOTKEY_SETTINGS: isize = 1;
+    const HOTKEY_BONES: isize = 2;
+    const HOTKEY_TOGGLE: isize = 3;
+    const HOTKEY_SIZE: isize = 4;
+
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+
+    const SPI_SETCURSORS: u32 = 0x0057;
+    const OCR_NORMAL: u32 = 32512;
+    const OCR_IBEAM: u32 = 32513;
+    const OCR_WAIT: u32 = 32514;
+    const OCR_CROSS: u32 = 32515;
+    const OCR_UP: u32 = 32516;
+    const OCR_SIZEALL: u32 = 32646;
+    const OCR_NO: u32 = 32648;
+    const OCR_HAND: u32 = 32649;
+    const OCR_APPSTARTING: u32 = 32650;
+
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static OS_CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+    static WANT_HIDE_OS: AtomicBool = AtomicBool::new(false);
+    static KEEP_IBEAM: AtomicBool = AtomicBool::new(true);
+    static RESTORE_ON_SHELL: AtomicBool = AtomicBool::new(true);
+    static AUTO_HIDE_FULLSCREEN: AtomicBool = AtomicBool::new(true);
+    static TEMP_RESTORED: AtomicBool = AtomicBool::new(false);
+    static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static OVERLAY_HWND: AtomicU64 = AtomicU64::new(0);
+    static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    static CURSOR_X: AtomicI32 = AtomicI32::new(0);
+    static CURSOR_Y: AtomicI32 = AtomicI32::new(0);
+    static ORIGIN_X: AtomicI32 = AtomicI32::new(0);
+    static ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
+    static EVENT_FLAGS: AtomicU32 = AtomicU32::new(0);
+    static LAST_LDOWN_MS: AtomicU64 = AtomicU64::new(0);
+    static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+        restore_os_cursor();
+        0
+    }
+
+    pub fn set_overlay_hwnd(raw: isize) {
+        OVERLAY_HWND.store(raw as u64, Ordering::Relaxed);
+    }
+
+    pub fn raise_overlay_topmost() {
+        let h = OVERLAY_HWND.load(Ordering::Relaxed);
+        if h != 0 {
+            unsafe {
+                SetWindowPos(
+                    h as *mut c_void,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn foreground_class() -> (Option<*mut c_void>, String) {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                return (None, String::new());
+            }
+            let mut buf = [0u16; 96];
+            let len = GetClassNameW(fg, buf.as_mut_ptr(), buf.len() as i32);
+            if len <= 0 {
+                return (Some(fg), String::new());
+            }
+            (Some(fg), String::from_utf16_lossy(&buf[..len as usize]))
+        }
+    }
+
+    fn is_shell_class(cls: &str) -> bool {
+        // Alt+Tab, Win+V Clipboard History, Emoji picker, Start Menu, Search, Taskbar, Tray Overflow, Quick Settings
+        matches!(
+            cls,
+            "MultitaskingViewFrame"
+                | "XamlExplorerHostIslandWindow"
+                | "Windows.UI.Core.CoreWindow"
+                | "Shell_TrayWnd"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "NotifyIconOverflowWindow"
+                | "ControlCenterWindow"
+                | "TaskListThumbnailWnd"
+                | "ForegroundStaging"
+        )
+    }
+
+    fn is_fullscreen_foreground(fg_opt: Option<*mut c_void>, cls: &str) -> bool {
+        unsafe {
+            let mut quns: i32 = 0;
+            if SHQueryUserNotificationState(&mut quns) == 0
+                && matches!(quns, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+            {
+                return true;
+            }
+            let Some(fg) = fg_opt else {
+                return false;
+            };
+            let ov = OVERLAY_HWND.load(Ordering::Relaxed);
+            if ov != 0 && (fg as u64) == ov {
+                return false;
+            }
+            // Ignore desktop wallpaper & shell surfaces
+            if matches!(cls, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+                || is_shell_class(cls)
+            {
+                return false;
+            }
+            let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(fg, &mut r) == 0 {
+                return false;
+            }
+            let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            if hmon.is_null() {
+                return false;
+            }
+            let mut mi = MonitorInfo {
+                cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                rc_monitor: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                rc_work: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                dw_flags: 0,
+            };
+            if GetMonitorInfoW(hmon, &mut mi) == 0 {
+                return false;
+            }
+            let m = mi.rc_monitor;
+            r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+        }
+    }
+
+    /// Safely replaces Windows system cursors with blank 32x32 cursors while active.
+    /// Restored instantaneously via SPI_SETCURSORS (zero permanent registry modifications!).
+    pub fn set_os_cursor_policy(
+        hidden: bool,
+        keep_ibeam: bool,
+        restore_on_shell: bool,
+        auto_hide_fullscreen: bool,
+    ) {
+        WANT_HIDE_OS.store(hidden, Ordering::SeqCst);
+        KEEP_IBEAM.store(keep_ibeam, Ordering::SeqCst);
+        RESTORE_ON_SHELL.store(restore_on_shell, Ordering::SeqCst);
+        AUTO_HIDE_FULLSCREEN.store(auto_hide_fullscreen, Ordering::SeqCst);
+        TEMP_RESTORED.store(false, Ordering::SeqCst);
+        if !auto_hide_fullscreen {
+            FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+        }
+        apply_os_cursor_blank(hidden, keep_ibeam);
+    }
+
+    fn apply_os_cursor_blank(hidden: bool, keep_ibeam: bool) {
+        unsafe {
+            if !hidden {
+                restore_os_cursor();
+                return;
+            }
+            SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
+
+            let and_plane = [0xFFu8; 128];
+            let xor_plane = [0x00u8; 128];
+            let mut ids = vec![OCR_NORMAL, OCR_HAND, OCR_UP, OCR_CROSS, OCR_SIZEALL, OCR_NO, OCR_WAIT, OCR_APPSTARTING];
+            if !keep_ibeam {
+                ids.push(OCR_IBEAM);
+            }
+            for id in ids {
+                let hcur = CreateCursor(
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    32,
+                    32,
+                    and_plane.as_ptr(),
+                    xor_plane.as_ptr(),
+                );
+                if !hcur.is_null() {
+                    SetSystemCursor(hcur, id);
+                }
+            }
+            OS_CURSOR_HIDDEN.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub fn restore_os_cursor() {
+        if OS_CURSOR_HIDDEN.swap(false, Ordering::SeqCst) {
+            unsafe {
+                SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+
+    pub fn virtual_bounds() -> VirtualBounds {
+        unsafe {
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+            VirtualBounds {
+                x,
+                y,
+                width: w,
+                height: h,
+            }
+        }
+    }
+
+    pub fn set_overlay_origin(x: i32, y: i32) {
+        ORIGIN_X.store(x, Ordering::Relaxed);
+        ORIGIN_Y.store(y, Ordering::Relaxed);
+    }
+
+    fn now_ms() -> u64 {
+        let start = START_INSTANT.get_or_init(Instant::now);
+        start.elapsed().as_millis() as u64
+    }
+
+    // Lock-free, zero-allocation WH_MOUSE_LL callback (NEVER stalls Windows cursor!)
+    unsafe extern "system" fn mouse_proc(code: i32, w_param: usize, l_param: isize) -> isize {
+        if code >= 0 && l_param != 0 {
+            let info = &*(l_param as *const MsllHookStruct);
+            CURSOR_X.store(info.pt.x, Ordering::Relaxed);
+            CURSOR_Y.store(info.pt.y, Ordering::Relaxed);
+
+            match w_param {
+                WM_MOUSEMOVE => {}
+                WM_LBUTTONDOWN => {
+                    let t = now_ms();
+                    let prev = LAST_LDOWN_MS.swap(t, Ordering::Relaxed);
+                    let flag = if prev > 0 && t.saturating_sub(prev) < 340 {
+                        LAST_LDOWN_MS.store(0, Ordering::Relaxed);
+                        EVT_DBLCLICK
+                    } else {
+                        EVT_LEFT_DOWN
+                    };
+                    EVENT_FLAGS.fetch_or(flag, Ordering::Relaxed);
+                }
+                WM_LBUTTONUP => {
+                    EVENT_FLAGS.fetch_or(EVT_LEFT_UP, Ordering::Relaxed);
+                }
+                WM_RBUTTONDOWN => {
+                    EVENT_FLAGS.fetch_or(EVT_RIGHT_DOWN, Ordering::Relaxed);
+                }
+                WM_MBUTTONDOWN => {
+                    EVENT_FLAGS.fetch_or(EVT_MIDDLE_DOWN, Ordering::Relaxed);
+                }
+                WM_MOUSEWHEEL => {
+                    let delta = (info.mouse_data >> 16) as i16;
+                    if delta > 0 {
+                        EVENT_FLAGS.fetch_or(EVT_WHEEL_UP, Ordering::Relaxed);
+                    } else if delta < 0 {
+                        EVENT_FLAGS.fetch_or(EVT_WHEEL_DOWN, Ordering::Relaxed);
+                    }
+                }
+                _ => {}
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
+    }
+
+    unsafe extern "system" fn kbd_proc(code: i32, w_param: usize, l_param: isize) -> isize {
+        if code >= 0 && l_param != 0 && (w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN) {
+            let info = &*(l_param as *const KbdllHookStruct);
+            if matches!(info.vk_code, VK_VOLUME_MUTE | VK_VOLUME_DOWN | VK_VOLUME_UP) {
+                EVENT_FLAGS.fetch_or(EVT_VOLUME, Ordering::Relaxed);
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
+    }
+
+    pub fn start(
+        app: AppHandle,
+        scale_factor: f64,
+        on_hotkey: impl Fn(isize) + Send + Sync + 'static,
+    ) {
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = START_INSTANT.get_or_init(Instant::now);
+
+        unsafe {
+            let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), 1);
+            let mut pt = Point { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) != 0 {
+                CURSOR_X.store(pt.x, Ordering::Relaxed);
+                CURSOR_Y.store(pt.y, Ordering::Relaxed);
+            }
+        }
+
+        // Thread 1: Win32 WH_MOUSE_LL + WH_KEYBOARD_LL (Volume keys -> Meow!) + RegisterHotKey
+        thread::Builder::new()
+            .name("cat-win32-hook".into())
+            .spawn(move || unsafe {
+                let tid = GetCurrentThreadId();
+                HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+
+                let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_SETTINGS as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_K);
+                let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_BONES as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_B);
+                let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_TOGGLE as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_C);
+                let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_SIZE as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_S);
+
+                let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), std::ptr::null_mut(), 0);
+                let kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), std::ptr::null_mut(), 0);
+                if mouse_hook.is_null() {
+                    eprintln!("[cat-win32] Failed to install WH_MOUSE_LL hook");
+                }
+
+                let mut msg = Msg {
+                    hwnd: std::ptr::null_mut(),
+                    message: 0,
+                    w_param: 0,
+                    l_param: 0,
+                    time: 0,
+                    pt: Point { x: 0, y: 0 },
+                };
+                while RUNNING.load(Ordering::Relaxed) {
+                    let ret = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+                    if ret <= 0 {
+                        break;
+                    }
+                    if msg.message == WM_HOTKEY {
+                        on_hotkey(msg.w_param as isize);
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                if !mouse_hook.is_null() {
+                    UnhookWindowsHookEx(mouse_hook);
+                }
+                if !kbd_hook.is_null() {
+                    UnhookWindowsHookEx(kbd_hook);
+                }
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_SETTINGS as i32);
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_BONES as i32);
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_TOGGLE as i32);
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_SIZE as i32);
+                restore_os_cursor();
+                HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+            })
+            .ok();
+
+        // Thread 2: 60Hz emitter + topmost guard + shell/fullscreen cursor safety + dynamic multi-monitor resize
+        let mut cur_sf = if scale_factor > 0.1 { scale_factor } else { 1.0 };
+        thread::Builder::new()
+            .name("cat-cursor-emitter".into())
+            .spawn(move || {
+                let mut last_x = i32::MIN;
+                let mut last_y = i32::MIN;
+                let mut last_bounds = virtual_bounds();
+                let mut ticks: u32 = 0;
+
+                while RUNNING.load(Ordering::Relaxed) {
+                    let x = CURSOR_X.load(Ordering::Relaxed);
+                    let y = CURSOR_Y.load(Ordering::Relaxed);
+                    let events = EVENT_FLAGS.swap(0, Ordering::Relaxed);
+
+                    // Re-assert HWND_TOPMOST immediately on clicks (beats right-click menus!) & every ~48ms
+                    let fs_hidden = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
+                    if !fs_hidden && ((events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 3 == 0) {
+                        raise_overlay_topmost();
+                    }
+
+                    // Poll Windows shell overlays (~64ms) & fullscreen game/video (~256ms)
+                    if ticks % 4 == 0 {
+                        let (fg, cls) = foreground_class();
+                        let on_shell = RESTORE_ON_SHELL.load(Ordering::Relaxed) && is_shell_class(&cls);
+                        let mut is_fs = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
+
+                        if ticks % 16 == 0 {
+                            let next_fs = AUTO_HIDE_FULLSCREEN.load(Ordering::Relaxed)
+                                && is_fullscreen_foreground(fg, &cls);
+                            if next_fs != is_fs {
+                                is_fs = next_fs;
+                                FULLSCREEN_ACTIVE.store(is_fs, Ordering::SeqCst);
+                                let _ = app.emit_to("overlay", "fullscreen-changed", is_fs);
+                            }
+                        }
+
+                        if WANT_HIDE_OS.load(Ordering::Relaxed) {
+                            let need_native = on_shell || is_fs;
+                            let temp = TEMP_RESTORED.load(Ordering::Relaxed);
+                            if need_native && !temp {
+                                TEMP_RESTORED.store(true, Ordering::SeqCst);
+                                restore_os_cursor();
+                            } else if !need_native && temp {
+                                TEMP_RESTORED.store(false, Ordering::SeqCst);
+                                apply_os_cursor_blank(true, KEEP_IBEAM.load(Ordering::Relaxed));
+                            }
+                        }
+                    }
+
+                    // Dynamic multi-monitor hot-plug / resolution change check (~1s)
+                    if ticks % 64 == 0 {
+                        let b = virtual_bounds();
+                        if b != last_bounds {
+                            last_bounds = b;
+                            set_overlay_origin(b.x, b.y);
+                            if let Some(overlay) = app.get_webview_window("overlay") {
+                                let _ = overlay.set_position(PhysicalPosition::new(b.x, b.y));
+                                let _ = overlay.set_size(PhysicalSize::new(b.width as u32, b.height as u32));
+                                if let Ok(sf) = overlay.scale_factor() {
+                                    if sf > 0.1 {
+                                        cur_sf = sf;
+                                    }
+                                }
+                            }
+                            let _ = app.emit_to("overlay", "display-bounds-changed", b);
+                        }
+                    }
+
+                    if !fs_hidden && (x != last_x || y != last_y || events != 0) {
+                        last_x = x;
+                        last_y = y;
+                        let ox = ORIGIN_X.load(Ordering::Relaxed);
+                        let oy = ORIGIN_Y.load(Ordering::Relaxed);
+                        let payload = WinCursorSnapshot {
+                            x: (x - ox) as f64 / cur_sf,
+                            y: (y - oy) as f64 / cur_sf,
+                            events,
+                        };
+                        let _ = app.emit_to("overlay", "win-cursor", payload);
+                    }
+                    ticks = ticks.wrapping_add(1);
+                    thread::sleep(Duration::from_millis(16));
+                }
+            })
+            .ok();
+    }
+
+    pub fn stop() {
+        RUNNING.store(false, Ordering::SeqCst);
+        restore_os_cursor();
+        let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+    use tauri::AppHandle;
+    pub fn virtual_bounds() -> VirtualBounds {
+        VirtualBounds { x: 0, y: 0, width: 1920, height: 1080 }
+    }
+    pub fn set_overlay_origin(_x: i32, _y: i32) {}
+    pub fn set_overlay_hwnd(_raw: isize) {}
+    pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _restore_on_shell: bool, _auto_hide_fullscreen: bool) {}
+    pub fn restore_os_cursor() {}
+    pub fn start(_app: AppHandle, _sf: f64, _on_hotkey: impl Fn(isize) + Send + Sync + 'static) {}
+    pub fn stop() {}
+}
+
+pub use imp::{restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop, virtual_bounds};
