@@ -335,9 +335,9 @@ pub fn run() {
             let toggle_ref = toggle_item.clone();
             let bones_ref = bones_item.clone();
 
-            let mut tray_builder = TrayIconBuilder::with_id("cat-cursor-tray")
+            let mut tray_builder = TrayIconBuilder::with_id("kitty-cursor-tray")
                 .menu(&menu)
-                .tooltip("CatCursor — Klik untuk Pengaturan")
+                .tooltip("KittyCursor — Klik untuk Pengaturan")
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -457,7 +457,7 @@ pub fn run() {
             quit_app,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building CatCursor")
+        .expect("error while building KittyCursor")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 win_input::stop();

@@ -124,7 +124,7 @@ impl CatSettings {
 
 pub fn config_dir() -> Option<PathBuf> {
     let base = dirs::config_dir()?;
-    Some(base.join("CatCursor"))
+    Some(base.join("KittyCursor"))
 }
 
 pub fn settings_path() -> Option<PathBuf> {
@@ -182,7 +182,7 @@ pub fn save_settings(settings: &CatSettings) -> Result<(), String> {
 pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
     use std::process::Command;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    const APP_NAME: &str = "CatCursor";
+    const APP_NAME: &str = "KittyCursor";
 
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("Failed locating exe: {e}"))?;

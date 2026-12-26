@@ -1,12 +1,12 @@
-# CatCursor
+# KittyCursor
 
 An open-source, interactive **3D sticker cat desktop cursor** for Windows built with **Tauri v2**, **Rust**, **React**, and **Three.js**, paired with a live browser playground sharing the exact same renderer.
 
-- **Live Web Playground:** https://sabilmurti.github.io/CatCursor/
-- **Windows Download:** https://github.com/SabilMurti/CatCursor/releases/latest
+- **Live Web Playground:** https://sabilmurti.github.io/KittyCursor/
+- **Windows Download:** https://github.com/SabilMurti/KittyCursor/releases/latest
 - **License:** [MIT](LICENSE)
 
-![CatCursor Web Playground — Light Studio with Orange Tabby & Yarn Ball](docs/screenshots/playground-light.png)
+![KittyCursor Web Playground — Light Studio with Orange Tabby & Yarn Ball](docs/screenshots/playground-light.png)
 
 ## Features
 
@@ -27,11 +27,11 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
   - System tray quick presets (`Small 50%`, `Medium 70%`, `Large 100%`) and desktop toy toggles.
 
 ### Live Web Playground
-Built directly from `CatCursor`'s shared [`CatCursorStage`](src/components/CatCursorStage.tsx) engine (zero Tauri dependencies) — what you test in the browser is the exact same model, shader, animations, toys, and SFX as the Windows app.
+Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/CatCursorStage.tsx) engine (zero Tauri dependencies) — what you test in the browser is the exact same model, shader, animations, toys, and SFX as the Windows app.
 
-![CatCursor Playground — Dark Studio, Calico, Bow, Mouse Toy & Show Bones](docs/screenshots/playground-dark-bones.png)
+![KittyCursor Playground — Dark Studio, Calico, Bow, Mouse Toy & Show Bones](docs/screenshots/playground-dark-bones.png)
 
-![CatCursor Playground — Tuxedo, Glasses & Belly Rub Pose](docs/screenshots/playground-belly-rub.png)
+![KittyCursor Playground — Tuxedo, Glasses & Belly Rub Pose](docs/screenshots/playground-belly-rub.png)
 
 ## Interactions & Shortcuts
 
@@ -59,10 +59,10 @@ Built directly from `CatCursor`'s shared [`CatCursorStage`](src/components/CatCu
 
 ## Installation (Windows)
 
-1. Download **`CatCursor_1.0.0_x64-setup.exe`** (installer) or **`cat-cursor.exe`** (portable) from [Releases](https://github.com/SabilMurti/CatCursor/releases/latest).
+1. Download **`KittyCursor_1.0.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
-3. Run the installer or executable. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
-4. Click the **CatCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
+3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
+4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
 
 ### Optional: Local Self-Signed `uiAccess="true"` Setup
 Windows requires `uiAccess="true"` executables to be digitally signed by a locally trusted certificate and installed inside `C:\Program Files\`. An opt-in helper script is provided for users who want the overlay to float above elevated desktop apps (e.g., Task Manager, Admin terminals):
@@ -75,7 +75,7 @@ Windows requires `uiAccess="true"` executables to be digitally signed by a local
 .\scripts\setup-uiaccess.ps1 -Uninstall
 ```
 
-> **Windows 11 note:** Even with documented `uiAccess="true"`, Immersive Shell surfaces (`Alt+Tab`, `Win+V` Clipboard History, Start Menu) live in protected OS bands unless created with undocumented APIs. CatCursor intentionally avoids undocumented band hacks and instead automatically restores the native OS cursor whenever those shell overlays take focus.
+> **Windows 11 note:** Even with documented `uiAccess="true"`, Immersive Shell surfaces (`Alt+Tab`, `Win+V` Clipboard History, Start Menu) live in protected OS bands unless created with undocumented APIs. KittyCursor intentionally avoids undocumented band hacks and instead automatically restores the native OS cursor whenever those shell overlays take focus.
 
 ## Build from Source
 
@@ -114,7 +114,7 @@ npx tauri build
 ├── src-tauri/
 │   ├── src/
 │   │   ├── lib.rs                     # Tauri commands, tray menu, sandboxed SFX I/O
-│   │   ├── settings.rs                # Sanitized persistent config (%APPDATA%\CatCursor)
+│   │   ├── settings.rs                # Sanitized persistent config (%APPDATA%\KittyCursor)
 │   │   └── win_input.rs               # WH_MOUSE_LL, WH_KEYBOARD_LL, fullscreen & multi-monitor
 │   ├── app-uiaccess.manifest          # Opt-in uiAccess="true" manifest
 │   └── tauri.conf.json
@@ -126,4 +126,4 @@ npx tauri build
 
 ## Inspiration & Ethics
 
-CatCursor is an independent, clean-room open-source project inspired by interactive desktop sticker-cat cursor concepts. All source code, Rust Win32 integration, GLSL shaders, procedural animation logic, 3D accessories, Web Audio synthesizer, UI, icons, and bundled 3D model were created from scratch and are released under the [MIT License](LICENSE). No proprietary code, binaries, branding, or assets were copied from any third-party commercial application.
+KittyCursor is an independent, clean-room open-source project inspired by interactive desktop sticker-cat cursor concepts. All source code, Rust Win32 integration, GLSL shaders, procedural animation logic, 3D accessories, Web Audio synthesizer, UI, icons, and bundled 3D model were created from scratch and are released under the [MIT License](LICENSE). No proprietary code, binaries, branding, or assets were copied from any third-party commercial application.

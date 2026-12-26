@@ -34,7 +34,7 @@ import {
 } from '../types';
 import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
 
-const REPO_URL = 'https://github.com/SabilMurti/CatCursor';
+const REPO_URL = 'https://github.com/SabilMurti/KittyCursor';
 const RELEASES_URL = `${REPO_URL}/releases/latest`;
 
 const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
@@ -189,7 +189,7 @@ export const PlaygroundApp: React.FC = () => {
             <Cat size={18} />
           </span>
           <div>
-            <strong>CatCursor</strong>
+            <strong>KittyCursor</strong>
             <span className="pg-state-pill">{activeState.replace('_', ' ')}</span>
           </div>
         </div>
@@ -258,7 +258,7 @@ export const PlaygroundApp: React.FC = () => {
 
       {/* Collapsible Studio Controls Panel */}
       {panelOpen && (
-        <aside className="pg-panel pg-ui" aria-label="CatCursor Controls">
+        <aside className="pg-panel pg-ui" aria-label="KittyCursor Controls">
           <div className="pg-section">
             <span className="pg-label">Fur Palette</span>
             <div className="pg-pill-wrap">

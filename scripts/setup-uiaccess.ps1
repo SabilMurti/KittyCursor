@@ -5,12 +5,12 @@
   Windows strictly requires three things for uiAccess="true" binaries:
     1. Embedded manifest with level="asInvoker" uiAccess="true".
     2. Trusted Authenticode signature (cert in LocalMachine\Root AND LocalMachine\TrustedPublisher).
-    3. Installed inside a secure directory (C:\Program Files\CatCursor\).
+    3. Installed inside a secure directory (C:\Program Files\KittyCursor\).
 
   Important Windows 11 note:
     Even with uiAccess="true", standard Win32 HWND_TOPMOST overlays sit above elevated desktop
     apps (Task Manager, Admin terminals), while Windows Immersive Shell surfaces (Alt+Tab, Win+V)
-    still use protected bands unless created inside ZBID_UIACCESS. CatCursor's automatic
+    still use protected bands unless created inside ZBID_UIACCESS. KittyCursor's automatic
     cursor restore remains enabled as a seamless safeguard.
 
 .EXAMPLE
@@ -27,13 +27,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$CertSubject = 'CN=CatCursor Local UIAccess'
-$InstallDir  = Join-Path $env:ProgramFiles 'CatCursor'
-$TargetExe   = Join-Path $InstallDir 'cat-cursor.exe'
-$ShortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\CatCursor (UIAccess).lnk'
+$CertSubject = 'CN=KittyCursor Local UIAccess'
+$InstallDir  = Join-Path $env:ProgramFiles 'KittyCursor'
+$TargetExe   = Join-Path $InstallDir 'kitty-cursor.exe'
+$ShortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\KittyCursor (UIAccess).lnk'
 
 $RepoRoot    = Split-Path -Parent $PSScriptRoot
-$SourceExe   = Join-Path $RepoRoot 'src-tauri\target\release\cat-cursor.exe'
+$SourceExe   = Join-Path $RepoRoot 'src-tauri\target\release\kitty-cursor.exe'
 $Manifest    = Join-Path $RepoRoot 'src-tauri\app-uiaccess.manifest'
 
 function Find-SdkTool([string]$Name) {
@@ -68,13 +68,13 @@ if ($DryRun) {
 
 if ($Uninstall) {
   Assert-Admin
-  Get-Process -Name 'cat-cursor' -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process -Name 'kitty-cursor' -ErrorAction SilentlyContinue | Stop-Process -Force
   if (Test-Path $ShortcutPath) { Remove-Item $ShortcutPath -Force }
   if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
   foreach ($store in @('Cert:\LocalMachine\My', 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher')) {
     Get-ChildItem $store | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item -Force
   }
-  Write-Host 'Uninstalled CatCursor UIAccess build and removed local certificate.'
+  Write-Host 'Uninstalled KittyCursor UIAccess build and removed local certificate.'
   exit 0
 }
 
@@ -91,7 +91,7 @@ $mt = Find-SdkTool 'mt.exe'
 $signtool = Find-SdkTool 'signtool.exe'
 
 # 1. Stop running instance cleanly and restore default OS cursor
-$running = Get-Process -Name 'cat-cursor' -ErrorAction SilentlyContinue
+$running = Get-Process -Name 'kitty-cursor' -ErrorAction SilentlyContinue
 if ($running) {
   $running | Stop-Process -Force
   Start-Sleep -Milliseconds 350
@@ -107,10 +107,10 @@ if (-not $cert) {
     -NotAfter (Get-Date).AddYears(3)
 }
 
-$tmpDir = Join-Path $env:TEMP ('catcursor-uiaccess-' + [Guid]::NewGuid().ToString('N'))
+$tmpDir = Join-Path $env:TEMP ('kittycursor-uiaccess-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 try {
-  $cerPath = Join-Path $tmpDir 'catcursor-uiaccess.cer'
+  $cerPath = Join-Path $tmpDir 'kittycursor-uiaccess.cer'
   Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
 
   # Trust cert in LocalMachine\Root & LocalMachine\TrustedPublisher
@@ -122,7 +122,7 @@ try {
   }
 
   # 3. Copy exe to temp, embed uiAccess="true" manifest, and sign SHA-256
-  $stagedExe = Join-Path $tmpDir 'cat-cursor.exe'
+  $stagedExe = Join-Path $tmpDir 'kitty-cursor.exe'
   Copy-Item $SourceExe $stagedExe -Force
 
   & $mt -nologo -manifest $Manifest "-outputresource:$stagedExe;#1"
@@ -131,7 +131,7 @@ try {
   & $signtool sign /fd SHA256 /s My /sm /sha1 $cert.Thumbprint $stagedExe
   if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed with exit $LASTEXITCODE" }
 
-  # 4. Install into C:\Program Files\CatCursor\ & create Start Menu shortcut
+  # 4. Install into C:\Program Files\KittyCursor\ & create Start Menu shortcut
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   Copy-Item $stagedExe $TargetExe -Force
 
@@ -139,7 +139,7 @@ try {
   $sc = $wsh.CreateShortcut($ShortcutPath)
   $sc.TargetPath = $TargetExe
   $sc.WorkingDirectory = $InstallDir
-  $sc.Description = 'CatCursor (UIAccess local signed)'
+  $sc.Description = 'KittyCursor (UIAccess local signed)'
   $sc.Save()
 
   Write-Host "Installed signed UIAccess build to: $TargetExe"

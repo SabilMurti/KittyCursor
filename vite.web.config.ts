@@ -16,7 +16,7 @@ function renamePlaygroundEntry() {
 }
 
 export default defineConfig({
-  base: '/CatCursor/',
+  base: '/KittyCursor/',
   plugins: [react(), renamePlaygroundEntry()],
   build: {
     outDir: 'dist-web',

@@ -1,12 +1,12 @@
 [package]
-name = "cat-cursor"
+name = "kitty-cursor"
 version = "1.0.0"
 description = "Interactive 3D sticker cat desktop cursor for Windows"
 authors = ["Sabil Murti"]
 edition = "2021"
 
 [lib]
-name = "cat_cursor_lib"
+name = "kitty_cursor_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

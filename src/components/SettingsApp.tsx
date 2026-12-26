@@ -167,7 +167,7 @@ export const SettingsApp: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'catcursor-profile.json';
+    a.download = 'kittycursor-profile.json';
     a.click();
     URL.revokeObjectURL(url);
     flash('Profil diekspor');
@@ -232,7 +232,7 @@ export const SettingsApp: React.FC = () => {
     <div className="win-app">
       <header className="win-header">
         <div className="win-header-info">
-          <h1>CatCursor</h1>
+          <h1>KittyCursor</h1>
           <span className="win-header-sub">
             {settings.enabled ? 'Aktif di desktop' : 'Nonaktif'}
           </span>
