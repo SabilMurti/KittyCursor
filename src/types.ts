@@ -4,6 +4,7 @@ export type AccessoryType = 'none' | 'bow' | 'hat' | 'glasses' | 'collar';
 export type OutlineStyle = 'normal' | 'thin' | 'none';
 export type ToyMode = 'none' | 'yarn' | 'mouse';
 export type ShellCursorMode = 'cat' | 'os' | 'off';
+export type GpuMode = 'auto' | 'high' | 'eco';
 
 export interface CatSettings {
   enabled: boolean;
@@ -37,6 +38,17 @@ export interface CatSettings {
   showBones: boolean;
   sleepEnabled: boolean;
   autoStart: boolean;
+  autoCheckUpdates: boolean;
+  gpuMode: GpuMode;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  notes: string;
 }
 
 export const DEFAULT_SETTINGS: CatSettings = {
@@ -71,6 +83,8 @@ export const DEFAULT_SETTINGS: CatSettings = {
   showBones: false,
   sleepEnabled: true,
   autoStart: false,
+  autoCheckUpdates: true,
+  gpuMode: 'auto',
 };
 
 export interface FurPalette {
@@ -92,7 +106,7 @@ export interface FurPalette {
 
 export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
   orange: {
-    label: 'Oranye',
+    label: 'Orange',
     fur: '#EE8E35',
     shade: '#E58328',
     stripe: '#C55F14',
@@ -124,7 +138,7 @@ export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
     swatch: '#1b1924',
   },
   cream: {
-    label: 'Krem',
+    label: 'Cream',
     fur: '#f2dec0',
     shade: '#e7cea9',
     stripe: '#caa174',
@@ -156,7 +170,7 @@ export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
     swatch: 'linear-gradient(135deg, #f9f3e8 35%, #df7b2c 35% 70%, #2c2420 70%)',
   },
   gray: {
-    label: 'Abu',
+    label: 'Gray',
     fur: '#9aa3ad',
     shade: '#86909b',
     stripe: '#5d6772',
@@ -172,7 +186,7 @@ export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
     swatch: '#9aa3ad',
   },
   white: {
-    label: 'Putih',
+    label: 'White',
     fur: '#f6f6f7',
     shade: '#e7e8ec',
     stripe: '#d7dae0',

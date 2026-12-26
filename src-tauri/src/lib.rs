@@ -1,4 +1,5 @@
 mod settings;
+mod updater;
 mod win_input;
 
 use settings::{
@@ -173,25 +174,25 @@ fn save_custom_sfx(
     bytes: Vec<u8>,
 ) -> Result<CatSettings, String> {
     if !matches!(kind.as_str(), "meow" | "purr") {
-        return Err("Jenis suara tidak valid".to_string());
+        return Err("Invalid sound type".to_string());
     }
     if bytes.is_empty() || bytes.len() > MAX_SFX_BYTES {
-        return Err("Ukuran audio harus antara 1 byte dan 2 MB".to_string());
+        return Err("Audio size must be between 1 byte and 2 MB".to_string());
     }
     let ext = sniff_audio_ext(&bytes)
-        .ok_or_else(|| "Format audio tidak didukung (gunakan WAV, MP3, OGG, atau M4A)".to_string())?;
-    let dir = sfx_dir().ok_or_else(|| "Folder SFX tidak tersedia".to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| format!("Gagal membuat folder SFX: {e}"))?;
+        .ok_or_else(|| "Unsupported audio format (use WAV, MP3, OGG, or M4A)".to_string())?;
+    let dir = sfx_dir().ok_or_else(|| "SFX folder unavailable".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating SFX folder: {e}"))?;
 
     remove_existing_sfx(&kind);
     let target = dir.join(format!("{kind}.{ext}"));
     let tmp = dir.join(format!("{kind}.{ext}.tmp"));
-    fs::write(&tmp, &bytes).map_err(|e| format!("Gagal menulis file audio: {e}"))?;
-    fs::rename(&tmp, &target).map_err(|e| format!("Gagal menyimpan file audio: {e}"))?;
+    fs::write(&tmp, &bytes).map_err(|e| format!("Failed writing audio file: {e}"))?;
+    fs::rename(&tmp, &target).map_err(|e| format!("Failed saving audio file: {e}"))?;
 
     let next = {
         let Ok(mut g) = state.settings.lock() else {
-            return Err("State terkunci".to_string());
+            return Err("State locked".to_string());
         };
         if kind == "meow" {
             g.custom_meow_sfx = true;
@@ -209,7 +210,7 @@ fn save_custom_sfx(
 #[tauri::command]
 fn load_custom_sfx(kind: String) -> Result<Option<Vec<u8>>, String> {
     if !matches!(kind.as_str(), "meow" | "purr") {
-        return Err("Jenis suara tidak valid".to_string());
+        return Err("Invalid sound type".to_string());
     }
     let Some(dir) = sfx_dir() else {
         return Ok(None);
@@ -220,12 +221,13 @@ fn load_custom_sfx(kind: String) -> Result<Option<Vec<u8>>, String> {
     let canon_dir = fs::canonicalize(&dir).map_err(|e| format!("Canonical dir error: {e}"))?;
     let canon_path = fs::canonicalize(&path).map_err(|e| format!("Canonical path error: {e}"))?;
     if !canon_path.starts_with(&canon_dir) {
-        return Err("Akses file ditolak".to_string());
+        return Err("File access denied".to_string());
     }
-    let data = fs::read(&canon_path).map_err(|e| format!("Gagal membaca file SFX: {e}"))?;
-    if data.len() > MAX_SFX_BYTES {
-        return Err("File SFX melebihi batas 2 MB".to_string());
+    let meta = fs::metadata(&canon_path).map_err(|e| format!("Failed reading SFX metadata: {e}"))?;
+    if meta.len() > MAX_SFX_BYTES as u64 {
+        return Err("SFX file exceeds 2 MB limit".to_string());
     }
+    let data = fs::read(&canon_path).map_err(|e| format!("Failed reading SFX file: {e}"))?;
     Ok(Some(data))
 }
 
@@ -236,12 +238,12 @@ fn clear_custom_sfx(
     kind: String,
 ) -> Result<CatSettings, String> {
     if !matches!(kind.as_str(), "meow" | "purr") {
-        return Err("Jenis suara tidak valid".to_string());
+        return Err("Invalid sound type".to_string());
     }
     remove_existing_sfx(&kind);
     let next = {
         let Ok(mut g) = state.settings.lock() else {
-            return Err("State terkunci".to_string());
+            return Err("State locked".to_string());
         };
         if kind == "meow" {
             g.custom_meow_sfx = false;
@@ -254,6 +256,22 @@ fn clear_custom_sfx(
     let _ = app.emit("sfx-changed", kind);
     broadcast_settings(&app, &next);
     Ok(next)
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<updater::UpdateInfo, String> {
+    let info = tauri::async_runtime::spawn_blocking(updater::check_latest_release)
+        .await
+        .map_err(|e| format!("Update task error: {e}"))??;
+    if info.update_available {
+        let _ = app.emit("update-available", info.clone());
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    updater::open_allowed_release_url(&url)
 }
 
 #[tauri::command]
@@ -272,6 +290,19 @@ pub fn run() {
     }));
 
     let initial = load_settings();
+
+    // Configure real WebView2 GPU acceleration flags BEFORE browser engine initializes
+    #[cfg(windows)]
+    {
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            let gpu_flags = match initial.gpu_mode.as_str() {
+                "high" => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --enable-accelerated-2d-canvas --enable-webgl",
+                "eco" => "--disable-gpu-vsync --enable-low-power-gpu-acceleration",
+                _ => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl",
+            };
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", gpu_flags);
+        }
+    }
 
     tauri::Builder::default()
         .manage(AppState {
@@ -320,26 +351,27 @@ pub fn run() {
             );
 
             // System Tray with size presets & desktop toy toggles
-            let open_settings_item = MenuItem::with_id(app, "open_settings", "Pengaturan... (Ctrl+Alt+K)", true, None::<&str>)?;
-            let toggle_item = CheckMenuItem::with_id(app, "toggle_cat", "Aktifkan Kucing (Ctrl+Alt+C)", true, initial.enabled, None::<&str>)?;
+            let open_settings_item = MenuItem::with_id(app, "open_settings", "Settings... (Ctrl+Alt+K)", true, None::<&str>)?;
+            let check_update_item = MenuItem::with_id(app, "check_update", "Check for Updates...", true, None::<&str>)?;
+            let toggle_item = CheckMenuItem::with_id(app, "toggle_cat", "Enable Cat (Ctrl+Alt+C)", true, initial.enabled, None::<&str>)?;
             let bones_item = CheckMenuItem::with_id(app, "toggle_bones", "Show Bones (Ctrl+Alt+B)", true, initial.show_bones, None::<&str>)?;
 
-            let size_sm = MenuItem::with_id(app, "size_sm", "Kecil (50%)", true, None::<&str>)?;
-            let size_md = MenuItem::with_id(app, "size_md", "Sedang (70%)", true, None::<&str>)?;
-            let size_lg = MenuItem::with_id(app, "size_lg", "Besar (100%)", true, None::<&str>)?;
-            let size_menu = Submenu::with_items(app, "Ukuran Cepat (Ctrl+Alt+S)", true, &[&size_sm, &size_md, &size_lg])?;
+            let size_sm = MenuItem::with_id(app, "size_sm", "Small (50%)", true, None::<&str>)?;
+            let size_md = MenuItem::with_id(app, "size_md", "Medium (70%)", true, None::<&str>)?;
+            let size_lg = MenuItem::with_id(app, "size_lg", "Large (100%)", true, None::<&str>)?;
+            let size_menu = Submenu::with_items(app, "Quick Size (Ctrl+Alt+S)", true, &[&size_sm, &size_md, &size_lg])?;
 
-            let toy_none = MenuItem::with_id(app, "toy_none", "Mati", true, None::<&str>)?;
-            let toy_yarn = MenuItem::with_id(app, "toy_yarn", "Bola Benang", true, None::<&str>)?;
-            let toy_mouse = MenuItem::with_id(app, "toy_mouse", "Tikus Kecil", true, None::<&str>)?;
-            let toy_menu = Submenu::with_items(app, "Mainan Desktop", true, &[&toy_none, &toy_yarn, &toy_mouse])?;
+            let toy_none = MenuItem::with_id(app, "toy_none", "Off", true, None::<&str>)?;
+            let toy_yarn = MenuItem::with_id(app, "toy_yarn", "Yarn Ball", true, None::<&str>)?;
+            let toy_mouse = MenuItem::with_id(app, "toy_mouse", "Tiny Mouse", true, None::<&str>)?;
+            let toy_menu = Submenu::with_items(app, "Desktop Toy", true, &[&toy_none, &toy_yarn, &toy_mouse])?;
 
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
-                &[&open_settings_item, &toggle_item, &size_menu, &toy_menu, &bones_item, &sep, &quit_item],
+                &[&open_settings_item, &check_update_item, &toggle_item, &size_menu, &toy_menu, &bones_item, &sep, &quit_item],
             )?;
 
             let toggle_ref = toggle_item.clone();
@@ -347,7 +379,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::with_id("kitty-cursor-tray")
                 .menu(&menu)
-                .tooltip("KittyCursor — Klik untuk Pengaturan")
+                .tooltip("KittyCursor — Click for Settings")
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -372,6 +404,21 @@ pub fn run() {
                     };
                     match event.id().as_ref() {
                         "open_settings" => show_settings_window(app),
+                        "check_update" => {
+                            show_settings_window(app);
+                            let app_c = app.clone();
+                            std::thread::spawn(move || {
+                                match updater::check_latest_release() {
+                                    Ok(info) => {
+                                        let _ = app_c.emit_to("settings", "update-checked", info);
+                                    }
+                                    Err(err) => {
+                                        eprintln!("[updater] {err}");
+                                        let _ = app_c.emit_to("settings", "update-error", err);
+                                    }
+                                }
+                            });
+                        }
                         "toggle_cat" => {
                             apply_change(&|g| g.enabled = !g.enabled);
                             if let Ok(g) = app.state::<AppState>().settings.lock() {
@@ -403,6 +450,30 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+
+            // Silent background update check (~6s after startup, never blocks launch)
+            if initial.auto_check_updates {
+                let upd_app = handle.clone();
+                std::thread::Builder::new()
+                    .name("kitty-update-check".into())
+                    .spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(6));
+                        match updater::check_latest_release() {
+                            Ok(info) if info.update_available => {
+                                if let Some(t) = upd_app.tray_by_id("kitty-cursor-tray") {
+                                    let _ = t.set_tooltip(Some(&format!(
+                                        "KittyCursor — Update v{} available!",
+                                        info.latest_version
+                                    )));
+                                }
+                                let _ = upd_app.emit_to("settings", "update-available", info);
+                            }
+                            Ok(_) => {}
+                            Err(err) => eprintln!("[updater] Background check skipped: {err}"),
+                        }
+                    })
+                    .ok();
+            }
 
             let hk_app = handle.clone();
             let hk_toggle = toggle_item.clone();
@@ -464,6 +535,8 @@ pub fn run() {
             save_custom_sfx,
             load_custom_sfx,
             clear_custom_sfx,
+            check_for_updates,
+            open_release_url,
             quit_app,
         ])
         .build(tauri::generate_context!())

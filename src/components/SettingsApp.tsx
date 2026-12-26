@@ -3,8 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   Download,
+  ExternalLink,
   FolderOpen,
+  Github,
+  Globe,
   Play,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Undo2,
@@ -17,9 +21,11 @@ import {
   type CatSettings,
   type FurTheme,
   type FxStyle,
+  type GpuMode,
   type OutlineStyle,
   type ShellCursorMode,
   type ToyMode,
+  type UpdateInfo,
 } from '../types';
 
 const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
@@ -32,30 +38,35 @@ const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
 ];
 const FX_OPTIONS: Array<{ id: FxStyle; label: string }> = [
   { id: 'minimal', label: 'Minimal' },
-  { id: 'soft', label: 'Halus' },
-  { id: 'off', label: 'Mati' },
+  { id: 'soft', label: 'Soft' },
+  { id: 'off', label: 'Off' },
 ];
 const OUTLINE_OPTIONS: Array<{ id: OutlineStyle; label: string }> = [
-  { id: 'normal', label: 'Tebal' },
-  { id: 'thin', label: 'Tipis' },
-  { id: 'none', label: 'Tanpa' },
+  { id: 'normal', label: 'Thick' },
+  { id: 'thin', label: 'Thin' },
+  { id: 'none', label: 'None' },
 ];
 const ACCESSORY_OPTIONS: Array<{ id: AccessoryType; label: string }> = [
-  { id: 'none', label: 'Polos' },
-  { id: 'bow', label: 'Pita' },
-  { id: 'hat', label: 'Topi' },
-  { id: 'glasses', label: 'Kacamata' },
-  { id: 'collar', label: 'Kerah' },
+  { id: 'none', label: 'None' },
+  { id: 'bow', label: 'Bow' },
+  { id: 'hat', label: 'Hat' },
+  { id: 'glasses', label: 'Glasses' },
+  { id: 'collar', label: 'Collar' },
 ];
 const TOY_OPTIONS: Array<{ id: ToyMode; label: string }> = [
-  { id: 'none', label: 'Mati' },
-  { id: 'yarn', label: 'Benang' },
-  { id: 'mouse', label: 'Tikus' },
+  { id: 'none', label: 'Off' },
+  { id: 'yarn', label: 'Yarn' },
+  { id: 'mouse', label: 'Mouse' },
 ];
 const SHELL_CURSOR_OPTIONS: Array<{ id: ShellCursorMode; label: string }> = [
-  { id: 'cat', label: 'Kucing (.ani)' },
-  { id: 'os', label: 'Panah OS' },
-  { id: 'off', label: 'Mati' },
+  { id: 'cat', label: 'Cat (.ani)' },
+  { id: 'os', label: 'OS Arrow' },
+  { id: 'off', label: 'Off' },
+];
+const GPU_MODE_OPTIONS: Array<{ id: GpuMode; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'high', label: 'High GPU' },
+  { id: 'eco', label: 'Eco' },
 ];
 const PREVIEW_ANIMS: Array<{ id: string; label: string }> = [
   { id: 'left_paw', label: 'Slap' },
@@ -63,7 +74,7 @@ const PREVIEW_ANIMS: Array<{ id: string; label: string }> = [
   { id: 'drag_grab', label: 'Drag' },
   { id: 'loading', label: 'Load' },
   { id: 'meow', label: 'Meow' },
-  { id: 'purr_turn', label: 'Elus' },
+  { id: 'purr_turn', label: 'Belly Rub' },
   { id: 'spin_fall', label: 'Dizzy' },
   { id: 'stretch', label: 'Stretch' },
   { id: 'sleep', label: 'Sleep' },
@@ -97,6 +108,8 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ label, desc, checked, onChange })
 export const SettingsApp: React.FC = () => {
   const [settings, setSettings] = useState<CatSettings>(DEFAULT_SETTINGS);
   const [notice, setNotice] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const meowFileRef = useRef<HTMLInputElement>(null);
   const purrFileRef = useRef<HTMLInputElement>(null);
@@ -106,14 +119,34 @@ export const SettingsApp: React.FC = () => {
       .then(setSettings)
       .catch((err) => {
         console.error('[SettingsApp] get_settings failed:', err);
-        setNotice('Gagal memuat konfigurasi');
+        setNotice('Failed to load settings');
       });
 
-    const p = listen<CatSettings>('settings-changed', (ev) => {
-      setSettings(ev.payload);
-    });
+    const unsubs = [
+      listen<CatSettings>('settings-changed', (ev) => {
+        setSettings(ev.payload);
+      }),
+      listen<UpdateInfo>('update-available', (ev) => {
+        setUpdateInfo(ev.payload);
+      }),
+      listen<UpdateInfo>('update-checked', (ev) => {
+        setCheckingUpdate(false);
+        if (ev.payload.updateAvailable) {
+          setUpdateInfo(ev.payload);
+          flash(`Update v${ev.payload.latestVersion} available`);
+        } else {
+          setUpdateInfo(null);
+          flash(`Up to date (v${ev.payload.currentVersion})`);
+        }
+      }),
+      listen<string>('update-error', (ev) => {
+        setCheckingUpdate(false);
+        console.error('[SettingsApp] update error:', ev.payload);
+        flash('Update check failed');
+      }),
+    ];
     return () => {
-      p.then((u) => u());
+      unsubs.forEach((p) => p.then((u) => u()));
     };
   }, []);
 
@@ -136,7 +169,7 @@ export const SettingsApp: React.FC = () => {
       setSettings(clean);
     } catch (err) {
       console.error('[SettingsApp] update_settings failed:', err);
-      flash('Gagal menyimpan');
+      flash('Failed to save');
     }
   };
 
@@ -144,20 +177,20 @@ export const SettingsApp: React.FC = () => {
     try {
       const def = await invoke<CatSettings>('reset_settings');
       setSettings(def);
-      flash('Pengaturan direset');
+      flash('Settings reset');
     } catch (err) {
       console.error('[SettingsApp] reset_settings failed:', err);
-      flash('Gagal mereset');
+      flash('Reset failed');
     }
   };
 
   const handleRestoreCursor = async () => {
     try {
       await invoke('restore_cursor_now');
-      flash('Kursor OS dipulihkan');
+      flash('OS cursor restored');
     } catch (err) {
       console.error('[SettingsApp] restore_cursor_now failed:', err);
-      flash('Gagal memulihkan kursor');
+      flash('Failed to restore cursor');
     }
   };
 
@@ -166,7 +199,36 @@ export const SettingsApp: React.FC = () => {
       await invoke('open_config_dir');
     } catch (err) {
       console.error('[SettingsApp] open_config_dir failed:', err);
-      flash('Folder config tidak ditemukan');
+      flash('Config folder not found');
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setNotice('Checking for updates...');
+    try {
+      const info = await invoke<UpdateInfo>('check_for_updates');
+      if (info.updateAvailable) {
+        setUpdateInfo(info);
+        flash(`Update v${info.latestVersion} available`);
+      } else {
+        setUpdateInfo(null);
+        flash(`Up to date (v${info.currentVersion})`);
+      }
+    } catch (err) {
+      console.error('[SettingsApp] check_for_updates failed:', err);
+      flash('Could not reach GitHub');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenRelease = async (url: string) => {
+    try {
+      await invoke('open_release_url', { url });
+    } catch (err) {
+      console.error('[SettingsApp] open_release_url failed:', err);
+      flash('Failed to open release page');
     }
   };
 
@@ -179,7 +241,7 @@ export const SettingsApp: React.FC = () => {
     a.download = 'kittycursor-profile.json';
     a.click();
     URL.revokeObjectURL(url);
-    flash('Profil diekspor');
+    flash('Profile exported');
   };
 
   const handleImportProfile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -187,23 +249,29 @@ export const SettingsApp: React.FC = () => {
     e.target.value = '';
     if (!file) return;
     if (file.size > 100_000) {
-      flash('File JSON terlalu besar');
+      flash('JSON file too large');
       return;
     }
     try {
       const raw = await file.text();
       const parsed = JSON.parse(raw) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        flash('Format profil tidak valid');
+        flash('Invalid profile format');
         return;
       }
-      const merged: CatSettings = { ...DEFAULT_SETTINGS, ...(parsed as Partial<CatSettings>) };
+      const safeCopy: Partial<CatSettings> = {};
+      for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof CatSettings>) {
+        if (Object.prototype.hasOwnProperty.call(parsed, key)) {
+          (safeCopy as Record<string, unknown>)[key] = (parsed as Record<string, unknown>)[key];
+        }
+      }
+      const merged: CatSettings = { ...DEFAULT_SETTINGS, ...safeCopy };
       const clean = await invoke<CatSettings>('update_settings', { next: merged });
       setSettings(clean);
-      flash('Profil diimpor');
+      flash('Profile imported');
     } catch (err) {
       console.error('[SettingsApp] import profile failed:', err);
-      flash('Gagal membaca profil JSON');
+      flash('Failed to read JSON profile');
     }
   };
 
@@ -212,17 +280,17 @@ export const SettingsApp: React.FC = () => {
     e.target.value = '';
     if (!file) return;
     if (file.size > 2_000_000) {
-      flash('Audio maksimal 2 MB');
+      flash('Audio must be 2 MB or less');
       return;
     }
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const clean = await invoke<CatSettings>('save_custom_sfx', { kind, bytes });
       setSettings(clean);
-      flash(`Suara ${kind} disimpan`);
+      flash(`Custom ${kind} saved`);
     } catch (err) {
       console.error(`[SettingsApp] save_custom_sfx(${kind}) failed:`, err);
-      flash(typeof err === 'string' ? err : 'Format audio ditolak');
+      flash(typeof err === 'string' ? err : 'Audio format rejected');
     }
   };
 
@@ -230,10 +298,10 @@ export const SettingsApp: React.FC = () => {
     try {
       const clean = await invoke<CatSettings>('clear_custom_sfx', { kind });
       setSettings(clean);
-      flash(`Suara ${kind} kembali default`);
+      flash(`${kind} reset to default`);
     } catch (err) {
       console.error(`[SettingsApp] clear_custom_sfx(${kind}) failed:`, err);
-      flash('Gagal menghapus suara');
+      flash('Failed to remove audio');
     }
   };
 
@@ -243,7 +311,7 @@ export const SettingsApp: React.FC = () => {
         <div className="win-header-info">
           <h1>KittyCursor</h1>
           <span className="win-header-sub">
-            {settings.enabled ? 'Aktif di desktop' : 'Nonaktif'}
+            {settings.enabled ? 'Active on desktop' : 'Disabled'}
           </span>
         </div>
         <button
@@ -253,29 +321,54 @@ export const SettingsApp: React.FC = () => {
           className={`win-master-btn ${settings.enabled ? 'is-on' : ''}`}
           onClick={() => patch({ enabled: !settings.enabled })}
         >
-          {settings.enabled ? 'Aktif' : 'Mati'}
+          {settings.enabled ? 'On' : 'Off'}
         </button>
       </header>
 
       <main className="win-scroll">
+        {updateInfo?.updateAvailable && (
+          <div className="win-update-banner" role="status">
+            <div className="win-update-copy">
+              <strong>Update v{updateInfo.latestVersion} available</strong>
+              <span>Current version v{updateInfo.currentVersion}</span>
+            </div>
+            <div className="win-update-actions">
+              <button
+                type="button"
+                className="win-btn win-btn-accent"
+                onClick={() => handleOpenRelease(updateInfo.downloadUrl ?? updateInfo.releaseUrl)}
+              >
+                <Download size={12} /> Download
+              </button>
+              <button
+                type="button"
+                className="win-btn"
+                onClick={() => setUpdateInfo(null)}
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="win-grid">
           <section className="win-card">
-            <h2 className="win-card-title">Kursor &amp; Sistem</h2>
+            <h2 className="win-card-title">Cursor &amp; System</h2>
             <div className="win-toggle-list">
               <ToggleRow
-                label="Ganti Kursor Windows"
-                desc="Sembunyikan panah bawaan saat kucing aktif"
+                label="Replace Windows Cursor"
+                desc="Hide the default arrow while KittyCursor is active"
                 checked={settings.hideOsCursor}
                 onChange={() => patch({ hideOsCursor: !settings.hideOsCursor })}
               />
               <ToggleRow
-                label="Simpan I-Beam Teks"
-                desc="Tetap tampilkan kursor ketik di editor"
+                label="Keep Text I-Beam"
+                desc="Keep the typing cursor visible in editors"
                 checked={settings.keepIbeam}
                 onChange={() => patch({ keepIbeam: !settings.keepIbeam })}
               />
               <div className="win-field-block">
-                <div className="win-field-label">Kursor di Alt+Tab / Win+V / Task Manager</div>
+                <div className="win-field-label">Alt+Tab / Win+V / Task Manager Cursor</div>
                 <div className="win-segmented">
                   {SHELL_CURSOR_OPTIONS.map((opt) => (
                     <button
@@ -288,28 +381,50 @@ export const SettingsApp: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                <span className="win-hint">Pakai hardware cursor .ani kucing resmi agar muncul di atas semua shell Windows tanpa sertifikat/Admin</span>
+                <span className="win-hint">Uses an animated .ani hardware cat cursor above Windows shell layers with no admin or cert required</span>
               </div>
               <ToggleRow
-                label="Auto-hide Game / Video Fullscreen"
-                desc="Hemat GPU & kembalikan kursor saat mode layar penuh"
+                label="Auto-hide in Fullscreen"
+                desc="Pause rendering and restore OS cursor during games or fullscreen video"
                 checked={settings.autoHideFullscreen}
                 onChange={() => patch({ autoHideFullscreen: !settings.autoHideFullscreen })}
               />
               <ToggleRow
-                label="Jalankan Saat Startup"
+                label="Launch at Startup"
                 checked={settings.autoStart}
                 onChange={() => patch({ autoStart: !settings.autoStart })}
               />
               <ToggleRow
-                label="Titik Hotspot"
-                desc="Penanda tipis di titik klik tepat"
+                label="Check for Updates Automatically"
+                desc="Silently checks GitHub Releases on startup"
+                checked={settings.autoCheckUpdates}
+                onChange={() => patch({ autoCheckUpdates: !settings.autoCheckUpdates })}
+              />
+              <div className="win-field-block">
+                <div className="win-field-label">GPU Acceleration Mode</div>
+                <div className="win-segmented">
+                  {GPU_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`win-seg-btn ${settings.gpuMode === opt.id ? 'is-active' : ''}`}
+                      onClick={() => patch({ gpuMode: opt.id })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="win-hint">High GPU boosts WebGL rasterization &amp; DPR (restart app to apply WebView2 flags)</span>
+              </div>
+              <ToggleRow
+                label="Hotspot Dot"
+                desc="Subtle marker at the exact click point"
                 checked={settings.showHotspot}
                 onChange={() => patch({ showHotspot: !settings.showHotspot })}
               />
               <ToggleRow
                 label="Show Bones"
-                desc="Tampilkan kerangka rig (debug)"
+                desc="Display skeleton rig overlay (debug)"
                 checked={settings.showBones}
                 onChange={() => patch({ showBones: !settings.showBones })}
               />
@@ -317,8 +432,8 @@ export const SettingsApp: React.FC = () => {
           </section>
 
           <section className="win-card">
-            <h2 className="win-card-title">Tampilan &amp; Kostum</h2>
-            <div className="win-field-label">Warna Bulu</div>
+            <h2 className="win-card-title">Appearance</h2>
+            <div className="win-field-label">Fur Palette</div>
             <div className="win-pill-grid">
               {THEME_PRESETS.map((id) => {
                 const p = FUR_PALETTES[id];
@@ -347,7 +462,7 @@ export const SettingsApp: React.FC = () => {
             {settings.furTheme === 'custom' && (
               <div className="win-color-row">
                 <label className="win-color-pick">
-                  <span>Bulu</span>
+                  <span>Fur</span>
                   <input
                     type="color"
                     value={settings.customFurHex}
@@ -355,7 +470,7 @@ export const SettingsApp: React.FC = () => {
                   />
                 </label>
                 <label className="win-color-pick">
-                  <span>Loreng</span>
+                  <span>Stripes</span>
                   <input
                     type="color"
                     value={settings.customStripeHex}
@@ -365,8 +480,8 @@ export const SettingsApp: React.FC = () => {
               </div>
             )}
 
-            <div className="win-field-label">Aksesoris</div>
-            <div className="win-pill-grid win-pill-grid-5">
+            <div className="win-field-label">Accessory</div>
+            <div className="win-pill-grid">
               {ACCESSORY_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -379,7 +494,7 @@ export const SettingsApp: React.FC = () => {
               ))}
             </div>
 
-            <div className="win-field-label">Outline Stiker</div>
+            <div className="win-field-label">Sticker Outline</div>
             <div className="win-segmented">
               {OUTLINE_OPTIONS.map((opt) => (
                 <button
@@ -395,7 +510,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Ukuran</span>
+                <span>Size</span>
                 <strong>{Math.round(settings.scale * 100)}%</strong>
               </div>
               <input
@@ -410,7 +525,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Opasitas</span>
+                <span>Opacity</span>
                 <strong>{Math.round(settings.opacity * 100)}%</strong>
               </div>
               <input
@@ -425,9 +540,9 @@ export const SettingsApp: React.FC = () => {
           </section>
 
           <section className="win-card">
-            <h2 className="win-card-title">Gerakan, Mainan &amp; Pengingat</h2>
+            <h2 className="win-card-title">Motion, Toys &amp; Breaks</h2>
 
-            <div className="win-field-label">Mainan Desktop</div>
+            <div className="win-field-label">Desktop Toy</div>
             <div className="win-segmented">
               {TOY_OPTIONS.map((opt) => (
                 <button
@@ -443,7 +558,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Jarak dari Titik Klik</span>
+                <span>Offset from Click Point</span>
                 <strong>{Math.round(settings.offsetPx)} px</strong>
               </div>
               <input
@@ -458,7 +573,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Kemiringan 3D Saat Belok</span>
+                <span>3D Turn Tilt</span>
                 <strong>{Math.round(settings.tiltStrength * 100)}%</strong>
               </div>
               <input
@@ -473,7 +588,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Kelincahan (Spring)</span>
+                <span>Spring Speed</span>
                 <strong>{settings.speed.toFixed(1)}×</strong>
               </div>
               <input
@@ -488,7 +603,7 @@ export const SettingsApp: React.FC = () => {
 
             <label className="win-slider-row">
               <div className="win-slider-head">
-                <span>Sensitivitas Elus</span>
+                <span>Petting Sensitivity</span>
                 <strong>{settings.petSensitivity.toFixed(1)}×</strong>
               </div>
               <input
@@ -499,19 +614,19 @@ export const SettingsApp: React.FC = () => {
                 value={settings.petSensitivity}
                 onChange={(e) => patch({ petSensitivity: Number(e.target.value) })}
               />
-              <span className="win-hint">Geser kiri-kanan untuk mengelus perut</span>
+              <span className="win-hint">Move left and right gently to trigger a belly rub</span>
             </label>
 
             <ToggleRow
-              label="Tidur Saat Diam"
+              label="Sleep When Idle"
               checked={settings.sleepEnabled}
               onChange={() => patch({ sleepEnabled: !settings.sleepEnabled })}
             />
             {settings.sleepEnabled && (
               <label className="win-slider-row">
                 <div className="win-slider-head">
-                  <span>Waktu Diam Sebelum Duduk</span>
-                  <strong>{Math.round(settings.idleSecs)} dtk</strong>
+                  <span>Idle Delay Before Sitting</span>
+                  <strong>{Math.round(settings.idleSecs)} s</strong>
                 </div>
                 <input
                   type="range"
@@ -525,16 +640,16 @@ export const SettingsApp: React.FC = () => {
             )}
 
             <ToggleRow
-              label="Pengingat Istirahat (Pomodoro)"
-              desc="Kucing stretch & meow berkala"
+              label="Break Reminder (Pomodoro)"
+              desc="Periodic stretch & meow reminder"
               checked={settings.pomodoroEnabled}
               onChange={() => patch({ pomodoroEnabled: !settings.pomodoroEnabled })}
             />
             {settings.pomodoroEnabled && (
               <label className="win-slider-row">
                 <div className="win-slider-head">
-                  <span>Interval Pengingat</span>
-                  <strong>{Math.round(settings.pomodoroMins)} mnt</strong>
+                  <span>Reminder Interval</span>
+                  <strong>{Math.round(settings.pomodoroMins)} min</strong>
                 </div>
                 <input
                   type="range"
@@ -549,9 +664,9 @@ export const SettingsApp: React.FC = () => {
           </section>
 
           <section className="win-card">
-            <h2 className="win-card-title">Efek &amp; Suara</h2>
+            <h2 className="win-card-title">Effects &amp; Audio</h2>
 
-            <div className="win-field-label">Gaya Efek Visual</div>
+            <div className="win-field-label">Visual Effects Style</div>
             <div className="win-segmented">
               {FX_OPTIONS.map((opt) => (
                 <button
@@ -566,7 +681,7 @@ export const SettingsApp: React.FC = () => {
             </div>
 
             <ToggleRow
-              label="Suara SFX"
+              label="Sound Effects"
               checked={settings.sfxEnabled}
               onChange={() => patch({ sfxEnabled: !settings.sfxEnabled })}
             />
@@ -574,7 +689,7 @@ export const SettingsApp: React.FC = () => {
             {settings.sfxEnabled && (
               <label className="win-slider-row">
                 <div className="win-slider-head">
-                  <span>Volume SFX</span>
+                  <span>SFX Volume</span>
                   <strong>{Math.round(settings.sfxVolume * 100)}%</strong>
                 </div>
                 <input
@@ -588,16 +703,16 @@ export const SettingsApp: React.FC = () => {
               </label>
             )}
 
-            <div className="win-field-label">Suara Kustom (WAV/MP3/OGG/M4A, maks 2 MB)</div>
+            <div className="win-field-label">Custom Audio (WAV/MP3/OGG/M4A, max 2 MB)</div>
             <div className="win-sfx-list">
               <div className="win-sfx-row">
-                <span>Meow {settings.customMeowSfx ? '(Kustom)' : '(Bawaan)'}</span>
+                <span>Meow {settings.customMeowSfx ? '(Custom)' : '(Default)'}</span>
                 <div className="win-sfx-btns">
                   <button type="button" className="win-link-btn" onClick={() => meowFileRef.current?.click()}>
-                    <Upload size={12} /> Ganti
+                    <Upload size={12} /> Replace
                   </button>
                   {settings.customMeowSfx && (
-                    <button type="button" className="win-link-btn" onClick={() => handleClearSfx('meow')} title="Hapus suara kustom">
+                    <button type="button" className="win-link-btn" onClick={() => handleClearSfx('meow')} title="Remove custom audio">
                       <Trash2 size={12} />
                     </button>
                   )}
@@ -605,13 +720,13 @@ export const SettingsApp: React.FC = () => {
                 <input ref={meowFileRef} type="file" accept=".wav,.mp3,.ogg,.m4a" hidden onChange={(e) => handleUploadSfx('meow', e)} />
               </div>
               <div className="win-sfx-row">
-                <span>Purr {settings.customPurrSfx ? '(Kustom)' : '(Bawaan)'}</span>
+                <span>Purr {settings.customPurrSfx ? '(Custom)' : '(Default)'}</span>
                 <div className="win-sfx-btns">
                   <button type="button" className="win-link-btn" onClick={() => purrFileRef.current?.click()}>
-                    <Upload size={12} /> Ganti
+                    <Upload size={12} /> Replace
                   </button>
                   {settings.customPurrSfx && (
-                    <button type="button" className="win-link-btn" onClick={() => handleClearSfx('purr')} title="Hapus suara kustom">
+                    <button type="button" className="win-link-btn" onClick={() => handleClearSfx('purr')} title="Remove custom audio">
                       <Trash2 size={12} />
                     </button>
                   )}
@@ -623,13 +738,21 @@ export const SettingsApp: React.FC = () => {
 
           <section className="win-card win-card-full">
             <div className="win-card-head-row">
-              <h2 className="win-card-title">Pratinjau &amp; Profil</h2>
+              <h2 className="win-card-title">Preview &amp; Profile</h2>
               <div className="win-tool-btns">
+                <button
+                  type="button"
+                  className="win-link-btn"
+                  onClick={handleCheckUpdate}
+                  disabled={checkingUpdate}
+                >
+                  <RefreshCw size={12} className={checkingUpdate ? 'win-spin' : ''} /> Check Updates
+                </button>
                 <button type="button" className="win-link-btn" onClick={handleExportProfile}>
-                  <Download size={12} /> Ekspor JSON
+                  <Download size={12} /> Export JSON
                 </button>
                 <button type="button" className="win-link-btn" onClick={() => importRef.current?.click()}>
-                  <Upload size={12} /> Impor JSON
+                  <Upload size={12} /> Import JSON
                 </button>
                 <button type="button" className="win-link-btn" onClick={handleOpenConfigDir}>
                   <FolderOpen size={12} /> Config
@@ -650,26 +773,68 @@ export const SettingsApp: React.FC = () => {
               ))}
             </div>
             <div className="win-shortcuts">
-              <span><kbd>Ctrl+Alt+K</kbd> Pengaturan</span>
+              <span><kbd>Ctrl+Alt+K</kbd> Settings</span>
               <span><kbd>Ctrl+Alt+C</kbd> On/Off</span>
-              <span><kbd>Ctrl+Alt+S</kbd> Ukuran</span>
+              <span><kbd>Ctrl+Alt+S</kbd> Size</span>
               <span><kbd>Ctrl+Alt+B</kbd> Bones</span>
               <span><kbd>Vol ±</kbd> Meow</span>
+            </div>
+          </section>
+
+          <section className="win-card win-card-full win-about-card">
+            <div className="win-about-top">
+              <div>
+                <h2 className="win-card-title">About KittyCursor</h2>
+                <p className="win-about-desc">
+                  Open-source 3D sticker cat desktop cursor for Windows built with Tauri v2, Rust,
+                  React, and Three.js — featuring procedural skeletal animations, animated{' '}
+                  <code>.ani</code> shell fallback, desktop toys, and custom audio.
+                </p>
+              </div>
+              <span className="win-ver-badge">v1.2.0 · MIT</span>
+            </div>
+            <div className="win-about-meta">
+              <span>
+                Developer: <strong>Sabil Murti</strong> (@SabilMurti)
+              </span>
+              <div className="win-tool-btns">
+                <button
+                  type="button"
+                  className="win-link-btn"
+                  onClick={() => handleOpenRelease('https://github.com/SabilMurti/KittyCursor')}
+                >
+                  <Github size={12} /> GitHub
+                </button>
+                <button
+                  type="button"
+                  className="win-link-btn"
+                  onClick={() => handleOpenRelease('https://sabilmurti.github.io/KittyCursor/')}
+                >
+                  <Globe size={12} /> Playground
+                </button>
+                <button
+                  type="button"
+                  className="win-link-btn"
+                  onClick={() => handleOpenRelease('https://github.com/SabilMurti')}
+                >
+                  <ExternalLink size={12} /> Sabil Murti
+                </button>
+              </div>
             </div>
           </section>
         </div>
       </main>
 
       <footer className="win-footer">
-        <span className="win-status">{notice ?? 'Tersimpan otomatis'}</span>
+        <span className="win-status">{notice ?? 'Auto-saved'}</span>
         <div className="win-footer-actions">
           <button
             type="button"
             className="win-btn"
             onClick={handleRestoreCursor}
-            title="Kembalikan panah default Windows sekarang"
+            title="Restore the default Windows arrow immediately"
           >
-            <Undo2 size={13} /> Kursor OS
+            <Undo2 size={13} /> OS Cursor
           </button>
           <button type="button" className="win-btn" onClick={handleReset}>
             <RotateCcw size={13} /> Reset
@@ -679,7 +844,7 @@ export const SettingsApp: React.FC = () => {
             className="win-btn win-btn-danger"
             onClick={() => invoke('quit_app').catch(console.error)}
           >
-            Keluar
+            Quit
           </button>
         </div>
       </footer>

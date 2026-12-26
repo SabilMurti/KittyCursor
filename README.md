@@ -20,10 +20,12 @@ An open-source, interactive **3D sticker cat desktop cursor** for Windows built 
   - Low-overhead lock-free `WH_MOUSE_LL` + `WH_KEYBOARD_LL` hooks with zero cursor stall.
   - Native cursor blanking (`SetSystemCursor`) with optional `Keep I-Beam` for typing.
   - Automatic cursor restoration via `SPI_SETCURSORS` on disable, exit, `Ctrl+C`, panic, and uninstall.
-  - **Animated `.ani` hardware cursor over Windows shell overlays** (`Alt+Tab`, `Win+V` Clipboard History, Start Menu, Quick Settings, tray overflow, and Task Manager) — real 48×48 32-bit animated cursors rendered directly from `cat_cursor_hq.glb` for all 6 fur presets, loaded via documented Win32 `LoadCursorFromFileW` + `SetSystemCursor` (no certificate, Admin, or undocumented band APIs required!). Configurable as `Kucing (.ani) | Panah OS | Mati`.
+  - **Animated `.ani` hardware cursor over Windows shell overlays** (`Alt+Tab`, `Win+V` Clipboard History, Start Menu, Quick Settings, tray overflow, and Task Manager) — real 48×48 32-bit animated cursors rendered directly from `cat_cursor_hq.glb` for all 6 fur presets, loaded via documented Win32 `LoadCursorFromFileW` + `SetSystemCursor` (no certificate, Admin, or undocumented band APIs required!). Configurable as `Cat (.ani) | OS Arrow | Off`.
   - **Fullscreen auto-hide** (`SHQueryUserNotificationState` + monitor rect check) pauses WebGL and restores the native cursor during games and fullscreen video.
   - **Dynamic multi-monitor bounds** automatically reposition and resize the overlay when displays change.
-  - Neutral **Windows 11 Fluent** settings window (automatic Light/Dark mode, responsive 1–2 column layout, JSON profile export/import).
+  - **GPU acceleration profiles (`Auto | High GPU | Eco`)**: configures WebView2 rasterization flags before launch, dynamic DPR cap, idle/active frame pacing, viewport caching, and bounded FX DOM nodes.
+  - **Built-in auto-update checker** checks GitHub Releases silently on startup (or manually via tray/Settings `Check Updates`), updates the tray tooltip, and shows an in-app download banner with strict HTTPS/URL validation (zero extra bloat dependencies).
+  - Neutral **Windows 11 Fluent** settings window (automatic Light/Dark mode, responsive 1–2 column layout, JSON profile export/import, About card).
   - System tray quick presets (`Small 50%`, `Medium 70%`, `Large 100%`) and desktop toy toggles.
 
 ### Live Web Playground
@@ -59,7 +61,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.1.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.2.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.

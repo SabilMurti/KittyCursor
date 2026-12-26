@@ -96,14 +96,15 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let settings: CatSettings = { ...initialSettings };
       catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
 
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const dprCap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
+      const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
       const renderer = new THREE.WebGLRenderer({
         canvas,
         alpha: true,
-        antialias: true,
+        antialias: settings.gpuMode !== 'eco',
         stencil: false,
         preserveDrawingBuffer: false,
-        powerPreference: 'high-performance',
+        powerPreference: settings.gpuMode === 'eco' ? 'low-power' : 'high-performance',
       });
       renderer.setPixelRatio(dpr);
       renderer.setSize(BASE_SIZE, BASE_SIZE, false);
@@ -158,8 +159,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       const dizzyEyeMeshes: THREE.Object3D[] = [];
       const extraDisposables: Array<{ dispose: () => void }> = [];
 
-      const startX = initialPos?.x ?? window.innerWidth * 0.5;
-      const startY = initialPos?.y ?? window.innerHeight * 0.45;
+      // Cached viewport bounds updated on resize (zero layout reads inside 60fps tick!)
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let activeFxCount = 0;
+      const MAX_FX_NODES = 24;
+
+      const startX = initialPos?.x ?? viewW * 0.5;
+      const startY = initialPos?.y ?? viewH * 0.45;
       let targetX = startX;
       let targetY = startY;
       let posX = startX;
@@ -235,6 +242,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       const applyVisualSettings = () => {
         catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
+        const targetDprCap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
+        renderer.setPixelRatio(Math.min(targetDprCap, window.devicePixelRatio || 1));
         const px = Math.round(BASE_SIZE * settings.scale);
         wrap.style.width = `${px}px`;
         wrap.style.height = `${px}px`;
@@ -410,11 +419,21 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       const spawnImpactBurst = (cx: number, cy: number, kind: 'left' | 'right' | 'both' | 'scratch' | 'whip') => {
         const fx = activeFxStyle();
-        if (!fxLayer || fx === 'off') return;
+        if (!fxLayer || fx === 'off' || activeFxCount >= MAX_FX_NODES) return;
         const now = performance.now();
         if (now - lastImpactAt < 110) return;
         lastImpactAt = now;
         const sc = settings.scale;
+
+        const addFx = (parent: HTMLElement, el: HTMLElement, ttlMs: number) => {
+          if (activeFxCount >= MAX_FX_NODES) return;
+          activeFxCount++;
+          parent.appendChild(el);
+          window.setTimeout(() => {
+            el.remove();
+            activeFxCount = Math.max(0, activeFxCount - 1);
+          }, ttlMs);
+        };
 
         if (kind === 'left' || kind === 'right' || kind === 'both') {
           const forward = Math.atan2(Math.cos(facingYaw), Math.sin(facingYaw));
@@ -436,8 +455,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             el.style.setProperty('--ang', `${angle.toFixed(2)}rad`);
             el.style.setProperty('--dx', `${dx.toFixed(1)}px`);
             el.style.setProperty('--dy', `${dy.toFixed(1)}px`);
-            fxLayer.appendChild(el);
-            window.setTimeout(() => el.remove(), 240);
+            addFx(fxLayer, el, 240);
           }
 
           if (fx === 'soft' && sparkleLayer) {
@@ -453,8 +471,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               el.style.background = SOFT_DOT_COLORS[i % SOFT_DOT_COLORS.length];
               el.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(1)}px`);
               el.style.setProperty('--dy', `${(Math.sin(ang) * dist * 0.7 - 4).toFixed(1)}px`);
-              sparkleLayer.appendChild(el);
-              window.setTimeout(() => el.remove(), 340);
+              addFx(sparkleLayer, el, 340);
             }
           }
         } else if (kind === 'scratch') {
@@ -468,8 +485,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             el.style.top = `${by.toFixed(1)}px`;
             el.style.animationDelay = `${i * 22}ms`;
             el.innerHTML = '<svg viewBox="0 0 10 26" width="9" height="24"><path d="M7 2 Q2 13 6.5 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
-            fxLayer.appendChild(el);
-            window.setTimeout(() => el.remove(), 260);
+            addFx(fxLayer, el, 260);
           }
         } else {
           const dirX = Math.sin(facingYaw);
@@ -479,8 +495,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           el.style.top = `${(posY + 2 * sc).toFixed(1)}px`;
           el.style.setProperty('--dir', dirX >= 0 ? '1' : '-1');
           el.innerHTML = '<svg viewBox="0 0 28 34" width="24" height="30"><path d="M5 30 Q24 18 11 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-          fxLayer.appendChild(el);
-          window.setTimeout(() => el.remove(), 270);
+          addFx(fxLayer, el, 270);
         }
       };
 
@@ -644,8 +659,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         },
         resetToy,
         clampBounds() {
-          toyX = Math.max(40, Math.min(window.innerWidth - 40, toyX));
-          toyY = Math.max(40, Math.min(window.innerHeight - 40, toyY));
+          viewW = window.innerWidth;
+          viewH = window.innerHeight;
+          toyX = Math.max(40, Math.min(viewW - 40, toyX));
+          toyY = Math.max(40, Math.min(viewH - 40, toyY));
         },
       };
 
@@ -657,11 +674,22 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       timer.connect(document);
       let raf = 0;
 
+      const onViewResize = () => {
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+      };
+      window.addEventListener('resize', onViewResize, { passive: true });
+
       const tick = () => {
         timer.update();
         const dt = Math.min(0.05, Math.max(0.001, timer.getDelta()));
         const elapsed = timer.getElapsed();
         const now = performance.now();
+
+        if (!settings.enabled || fullscreenHidden) {
+          raf = requestAnimationFrame(tick);
+          return;
+        }
 
         if (settings.enabled && !fullscreenHidden) {
           const sc = settings.scale;
@@ -701,9 +729,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             toyVy *= drag;
             const pad = 28;
             if (toyX < pad) { toyX = pad; toyVx = Math.abs(toyVx) * 0.8; }
-            if (toyX > window.innerWidth - pad) { toyX = window.innerWidth - pad; toyVx = -Math.abs(toyVx) * 0.8; }
+            if (toyX > viewW - pad) { toyX = viewW - pad; toyVx = -Math.abs(toyVx) * 0.8; }
             if (toyY < pad) { toyY = pad; toyVy = Math.abs(toyVy) * 0.8; }
-            if (toyY > window.innerHeight - pad) { toyY = window.innerHeight - pad; toyVy = -Math.abs(toyVy) * 0.8; }
+            if (toyY > viewH - pad) { toyY = viewH - pad; toyVy = -Math.abs(toyVy) * 0.8; }
             const spdToy = Math.hypot(toyVx, toyVy);
             if (settings.toyMode === 'yarn') {
               toyRot += toyVx * dt * 0.04;
@@ -792,7 +820,13 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             !settings.showBones &&
             speed < 12 &&
             Math.abs(yawDiff) < 0.02;
-          const shouldRender = !isCalm || now - lastRenderAt >= 32;
+          const minIntervalMs =
+            settings.gpuMode === 'eco'
+              ? (isCalm ? 66 : 33)
+              : settings.gpuMode === 'high'
+                ? (isCalm ? 24 : 0)
+                : (isCalm ? 32 : 0);
+          const shouldRender = minIntervalMs === 0 || now - lastRenderAt >= minIntervalMs;
 
           if (glbLoaded && proceduralAnimator && glbGroup) {
             const res = proceduralAnimator.update({
@@ -847,8 +881,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             renderer.render(scene, camera);
           }
 
-          const cx = Math.max(sizePx * 0.3, Math.min(window.innerWidth - sizePx * 0.3, posX));
-          const cy = Math.max(sizePx * 0.3, Math.min(window.innerHeight - sizePx * 0.3, posY));
+          const cx = Math.max(sizePx * 0.3, Math.min(viewW - sizePx * 0.3, posX));
+          const cy = Math.max(sizePx * 0.3, Math.min(viewH - sizePx * 0.3, posY));
           if (Math.abs(cx - lastWrapX) > 0.15 || Math.abs(cy - lastWrapY) > 0.15) {
             lastWrapX = cx;
             lastWrapY = cy;
@@ -864,6 +898,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       return () => {
         disposed = true;
         handleApiRef.current = null;
+        window.removeEventListener('resize', onViewResize);
         cancelAnimationFrame(raf);
         if (toastTimer) window.clearTimeout(toastTimer);
         timer.disconnect();

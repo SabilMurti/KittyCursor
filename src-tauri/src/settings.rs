@@ -36,6 +36,8 @@ pub struct CatSettings {
     pub show_bones: bool,           // debug skeleton overlay
     pub sleep_enabled: bool,        // sit -> stretch -> lie down -> sleep when idle
     pub auto_start: bool,           // Windows HKCU Run entry
+    pub auto_check_updates: bool,   // silently checks GitHub Releases on startup
+    pub gpu_mode: String,           // "auto" | "high" | "eco" (WebView2 GPU acceleration profile)
 }
 
 impl Default for CatSettings {
@@ -72,6 +74,8 @@ impl Default for CatSettings {
             show_bones: false,
             sleep_enabled: true,
             auto_start: false,
+            auto_check_updates: true,
+            gpu_mode: "auto".to_string(),
         }
     }
 }
@@ -85,17 +89,24 @@ fn sanitize_hex(val: &str, fallback: &str) -> String {
     }
 }
 
+fn clamp_finite(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v.clamp(lo, hi) } else { fallback }
+}
+
 impl CatSettings {
     pub fn sanitized(mut self) -> Self {
-        self.scale = self.scale.clamp(0.30, 1.80);
-        self.opacity = self.opacity.clamp(0.35, 1.0);
-        self.speed = self.speed.clamp(0.5, 1.8);
-        self.tilt_strength = self.tilt_strength.clamp(0.0, 1.0);
-        self.offset_px = self.offset_px.clamp(0.0, 48.0);
-        self.pet_sensitivity = self.pet_sensitivity.clamp(0.5, 1.8);
-        self.idle_secs = self.idle_secs.clamp(4.0, 30.0);
-        self.pomodoro_mins = self.pomodoro_mins.clamp(5.0, 90.0);
-        self.sfx_volume = self.sfx_volume.clamp(0.0, 1.0);
+        self.scale = clamp_finite(self.scale, 0.30, 1.80, 0.70);
+        self.opacity = clamp_finite(self.opacity, 0.35, 1.0, 1.0);
+        self.speed = clamp_finite(self.speed, 0.5, 1.8, 1.0);
+        self.tilt_strength = clamp_finite(self.tilt_strength, 0.0, 1.0, 0.8);
+        self.offset_px = clamp_finite(self.offset_px, 0.0, 48.0, 22.0);
+        self.pet_sensitivity = clamp_finite(self.pet_sensitivity, 0.5, 1.8, 1.0);
+        self.idle_secs = clamp_finite(self.idle_secs, 4.0, 30.0, 8.0);
+        self.pomodoro_mins = clamp_finite(self.pomodoro_mins, 5.0, 90.0, 25.0);
+        self.sfx_volume = clamp_finite(self.sfx_volume, 0.0, 1.0, 0.5);
+        if !matches!(self.gpu_mode.as_str(), "auto" | "high" | "eco") {
+            self.gpu_mode = "auto".to_string();
+        }
         if !matches!(
             self.fur_theme.as_str(),
             "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
@@ -163,6 +174,13 @@ pub fn load_settings() -> CatSettings {
     let Some(path) = settings_path() else {
         return CatSettings::default();
     };
+    let Ok(meta) = fs::metadata(&path) else {
+        return CatSettings::default();
+    };
+    if meta.len() > 128_000 {
+        eprintln!("[settings] Refusing oversized settings.json ({} bytes)", meta.len());
+        return CatSettings::default();
+    }
     let mut cfg = fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str::<CatSettings>(&raw).ok())
