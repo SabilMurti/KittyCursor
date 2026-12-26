@@ -325,7 +325,7 @@ pub fn run() {
 
             let mut scale_factor = 1.0_f64;
             if let Some(overlay) = app.get_webview_window("overlay") {
-                let bounds = win_input::virtual_bounds();
+                let bounds = win_input::overlay_bounds();
                 let _ = overlay.set_position(PhysicalPosition::new(bounds.x, bounds.y));
                 let _ = overlay.set_size(PhysicalSize::new(bounds.width as u32, bounds.height as u32));
                 win_input::set_overlay_origin(bounds.x, bounds.y);

@@ -90,6 +90,16 @@ mod imp {
 
     type HookProc = Option<unsafe extern "system" fn(i32, usize, isize) -> isize>;
 
+    #[repr(C)]
+    struct AppBarData {
+        cb_size: u32,
+        h_wnd: *mut c_void,
+        u_callback_message: u32,
+        u_edge: u32,
+        rc: Rect,
+        l_param: isize,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn SetWindowsHookExW(id_hook: i32, lpfn: HookProc, hmod: *mut c_void, thread_id: u32) -> *mut c_void;
@@ -120,6 +130,7 @@ mod imp {
         fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
         fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
         fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
+        fn SetWindowLongW(hwnd: *mut c_void, index: i32, new_long: i32) -> i32;
         fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
         fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
         fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
@@ -128,6 +139,7 @@ mod imp {
     #[link(name = "shell32")]
     extern "system" {
         fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+        fn SHAppBarMessage(dw_message: u32, p_data: *mut AppBarData) -> usize;
     }
 
     #[link(name = "kernel32")]
@@ -143,7 +155,13 @@ mod imp {
     const SWP_NOACTIVATE: u32 = 0x0010;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
     const WS_CAPTION: i32 = 0x00C00000;
+    const WS_EX_TOOLWINDOW: i32 = 0x00000080;
+    const WS_EX_NOACTIVATE: i32 = 0x08000000;
+    const ABM_GETSTATE: u32 = 4;
+    const ABM_GETTASKBARPOS: u32 = 5;
+    const ABS_AUTOHIDE: usize = 1;
 
     // Note: intentionally exclude QUNS_BUSY (2) because Windows 11 reports QUNS_BUSY even on
     // normal desktops with DND/Focus Assist or floating notch/overlay widgets!
@@ -271,6 +289,61 @@ mod imp {
 
     pub fn set_overlay_hwnd(raw: isize) {
         OVERLAY_HWND.store(raw as u64, Ordering::Relaxed);
+        // Apply WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE so overlay never interferes with Alt+Tab or taskbar hover
+        unsafe {
+            let h = raw as *mut c_void;
+            if !h.is_null() {
+                let ex = GetWindowLongW(h, GWL_EXSTYLE);
+                SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            }
+        }
+    }
+
+    fn taskbar_info() -> (bool, u32, Rect) {
+        unsafe {
+            let mut abd = AppBarData {
+                cb_size: std::mem::size_of::<AppBarData>() as u32,
+                h_wnd: std::ptr::null_mut(),
+                u_callback_message: 0,
+                u_edge: 3,
+                rc: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                l_param: 0,
+            };
+            let state = SHAppBarMessage(ABM_GETSTATE, &mut abd);
+            let auto_hide = (state & ABS_AUTOHIDE) != 0;
+            let ok = SHAppBarMessage(ABM_GETTASKBARPOS, &mut abd);
+            let edge = if ok != 0 { abd.u_edge } else { 3 };
+            (auto_hide, edge, abd.rc)
+        }
+    }
+
+    /// Leaves a 1px unobstructed strip along the Windows taskbar edge (top/bottom/left/right)
+    /// so Windows 11 does NOT treat the overlay as a fullscreen occluder and auto-hide taskbar
+    /// triggers reliably on hover!
+    pub fn overlay_bounds() -> VirtualBounds {
+        let mut b = virtual_bounds();
+        let (_auto_hide, edge, _rc) = taskbar_info();
+        match edge {
+            0 if b.width > 1 => { b.x += 1; b.width -= 1; }
+            1 if b.height > 1 => { b.y += 1; b.height -= 1; }
+            2 if b.width > 1 => { b.width -= 1; }
+            _ if b.height > 1 => { b.height -= 1; }
+            _ => {}
+        }
+        b
+    }
+
+    fn is_cursor_near_taskbar_edge(x: i32, y: i32, b: VirtualBounds, auto_hide: bool, edge: u32) -> bool {
+        if !auto_hide {
+            return false;
+        }
+        let margin = 18;
+        match edge {
+            0 => x <= b.x + margin,
+            1 => y <= b.y + margin,
+            2 => x >= b.x + b.width - margin,
+            _ => y >= b.y + b.height - margin,
+        }
     }
 
     pub fn raise_overlay_topmost() {
@@ -634,7 +707,8 @@ mod imp {
             .spawn(move || {
                 let mut last_x = i32::MIN;
                 let mut last_y = i32::MIN;
-                let mut last_bounds = virtual_bounds();
+                let mut last_bounds = overlay_bounds();
+                let (mut tb_autohide, mut tb_edge, _) = taskbar_info();
                 let mut ticks: u32 = 0;
 
                 while RUNNING.load(Ordering::Relaxed) {
@@ -642,9 +716,14 @@ mod imp {
                     let y = CURSOR_Y.load(Ordering::Relaxed);
                     let events = EVENT_FLAGS.swap(0, Ordering::Relaxed);
 
-                    // Re-assert HWND_TOPMOST immediately on clicks (beats right-click menus!) & every ~48ms
+                    // Re-assert HWND_TOPMOST on clicks (beats right-click menus!) and calmly every ~200ms
+                    // ONLY when NOT near an auto-hidden taskbar trigger edge (so taskbar slides out freely!)
                     let fs_hidden = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
-                    if !fs_hidden && ((events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 3 == 0) {
+                    let cur_swap = ACTIVE_SWAP_STATE.load(Ordering::Relaxed);
+                    let near_tb = is_cursor_near_taskbar_edge(x, y, last_bounds, tb_autohide, tb_edge);
+                    if !fs_hidden && cur_swap == 0 && !near_tb
+                        && ((events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 12 == 0)
+                    {
                         raise_overlay_topmost();
                     }
 
@@ -687,9 +766,12 @@ mod imp {
                         }
                     }
 
-                    // Dynamic multi-monitor hot-plug / resolution change check (~1s)
+                    // Dynamic multi-monitor & taskbar edge hot-plug check (~1s)
                     if ticks % 64 == 0 {
-                        let b = virtual_bounds();
+                        let (ah, edge, _) = taskbar_info();
+                        tb_autohide = ah;
+                        tb_edge = edge;
+                        let b = overlay_bounds();
                         if b != last_bounds {
                             last_bounds = b;
                             set_overlay_origin(b.x, b.y);
@@ -749,6 +831,9 @@ mod imp {
     pub fn virtual_bounds() -> VirtualBounds {
         VirtualBounds { x: 0, y: 0, width: 1920, height: 1080 }
     }
+    pub fn overlay_bounds() -> VirtualBounds {
+        virtual_bounds()
+    }
     pub fn set_overlay_origin(_x: i32, _y: i32) {}
     pub fn set_overlay_hwnd(_raw: isize) {}
     pub fn raise_overlay_topmost() {}
@@ -759,4 +844,4 @@ mod imp {
     pub fn stop() {}
 }
 
-pub use imp::{force_emit_cursor, raise_overlay_topmost, restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop, virtual_bounds};
+pub use imp::{force_emit_cursor, overlay_bounds, raise_overlay_topmost, restore_os_cursor, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop};
