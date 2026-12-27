@@ -1,6 +1,6 @@
 [package]
 name = "kitty-cursor"
-version = "2.0.0"
+version = "2.1.0"
 description = "Interactive 3D sticker cat desktop cursor for Windows"
 authors = ["Sabil Murti"]
 edition = "2021"

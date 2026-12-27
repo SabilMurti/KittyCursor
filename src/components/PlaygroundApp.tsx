@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
 import type { CatAnimState } from '../scene/catCursorRig';
+import { computeSlapDurations, resolveAnimSpeeds } from '../scene/catProceduralAnimator';
 import { renderAllPet3DThumbnails } from '../scene/pet3DThumbnails';
 import { SPECIES_LIST } from '../scene/speciesCatalog';
 import {
+  DEFAULT_ANIM_SPEEDS,
   DEFAULT_SETTINGS,
   EVT_DBLCLICK,
   EVT_LEFT_DOWN,
@@ -15,6 +17,7 @@ import {
   EVT_WHEEL_UP,
   FUR_PALETTES,
   type AccessoryType,
+  type AnimSpeeds,
   type CatSettings,
   type CompanionMode,
   type FurStyle,
@@ -88,6 +91,7 @@ export const PlaygroundApp: React.FC = () => {
   const [thumbs, setThumbs] = useState<Partial<Record<SpeciesId, string>>>({});
   const [curState, setCurState] = useState<CatAnimState>('idle');
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const [showAllSpeeds, setShowAllSpeeds] = useState(false);
   const [darkBg, setDarkBg] = useState(false);
 
   const patch = (partial: Partial<CatSettings>) => {
@@ -96,6 +100,12 @@ export const PlaygroundApp: React.FC = () => {
       stageRef.current?.applySettings(next);
       return next;
     });
+  };
+
+  const animSpeeds = resolveAnimSpeeds(settings.animSpeeds);
+  const slapTimings = computeSlapDurations(animSpeeds, false);
+  const patchAnimSpeed = (partial: Partial<AnimSpeeds>) => {
+    patch({ animSpeeds: { ...animSpeeds, ...partial } });
   };
 
   useEffect(() => {
@@ -298,6 +308,58 @@ export const PlaygroundApp: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="pg-section">
+            <div className="pg-row-between">
+              <span className="pg-label">Animation Speed</span>
+              <button type="button" className="pg-mini-link" onClick={() => patch({ animSpeeds: { ...DEFAULT_ANIM_SPEEDS } })}>
+                Reset
+              </button>
+            </div>
+            <label className="pg-slider">
+              <span>Master <strong>{animSpeeds.global.toFixed(2)}×</strong></span>
+              <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.global} onChange={(e) => patchAnimSpeed({ global: parseFloat(e.target.value) })} />
+            </label>
+            <label className="pg-slider">
+              <span>Slap Up <strong>{Math.round(slapTimings.up * 1000)} ms</strong></span>
+              <input type="range" min={0.4} max={3.0} step={0.05} value={animSpeeds.slapUp} onChange={(e) => patchAnimSpeed({ slapUp: parseFloat(e.target.value) })} />
+            </label>
+            <label className="pg-slider">
+              <span>Slap Down <strong>{Math.round(slapTimings.down * 1000)} ms</strong></span>
+              <input type="range" min={0.4} max={3.0} step={0.05} value={animSpeeds.slapDown} onChange={(e) => patchAnimSpeed({ slapDown: parseFloat(e.target.value) })} />
+            </label>
+            <button type="button" className="pg-mini-link" style={{ alignSelf: 'flex-start' }} onClick={() => setShowAllSpeeds((v) => !v)}>
+              {showAllSpeeds ? 'Hide extra speeds' : 'All animation speeds…'}
+            </button>
+            {showAllSpeeds && (
+              <>
+                <label className="pg-slider">
+                  <span>Walk &amp; Run <strong>{animSpeeds.walkRun.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.walkRun} onChange={(e) => patchAnimSpeed({ walkRun: parseFloat(e.target.value) })} />
+                </label>
+                <label className="pg-slider">
+                  <span>Scroll <strong>{animSpeeds.scroll.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.scroll} onChange={(e) => patchAnimSpeed({ scroll: parseFloat(e.target.value) })} />
+                </label>
+                <label className="pg-slider">
+                  <span>Drag <strong>{animSpeeds.drag.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.drag} onChange={(e) => patchAnimSpeed({ drag: parseFloat(e.target.value) })} />
+                </label>
+                <label className="pg-slider">
+                  <span>Idle &amp; Sleep <strong>{animSpeeds.idle.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.idle} onChange={(e) => patchAnimSpeed({ idle: parseFloat(e.target.value) })} />
+                </label>
+                <label className="pg-slider">
+                  <span>Tricks <strong>{animSpeeds.tricks.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.tricks} onChange={(e) => patchAnimSpeed({ tricks: parseFloat(e.target.value) })} />
+                </label>
+                <label className="pg-slider">
+                  <span>Reactions <strong>{animSpeeds.reactions.toFixed(2)}×</strong></span>
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={animSpeeds.reactions} onChange={(e) => patchAnimSpeed({ reactions: parseFloat(e.target.value) })} />
+                </label>
+              </>
+            )}
           </div>
         </aside>
       )}

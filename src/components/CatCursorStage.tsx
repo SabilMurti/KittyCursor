@@ -2,7 +2,12 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { CatAnimState } from '../scene/catCursorRig';
-import { createProceduralCatAnimator, type ProceduralCatAnimator } from '../scene/catProceduralAnimator';
+import {
+  computeSlapDurations,
+  createProceduralCatAnimator,
+  resolveAnimSpeeds,
+  type ProceduralCatAnimator,
+} from '../scene/catProceduralAnimator';
 import { createCatAccessories, type CatAccessoryController } from '../scene/catAccessories';
 import {
   createAnimeCatMaterial,
@@ -611,11 +616,19 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       const activeFxStyle = () => (!settings.fxEnabled || settings.fxStyle === 'off' ? 'off' : settings.fxStyle);
 
+      const slapMs = (isBoth = false) =>
+        Math.round(computeSlapDurations(settings.animSpeeds, isBoth).total * 1000);
+      const scaledMs = (baseMs: number, cat: 'scroll' | 'tricks' | 'reactions' | 'idle') => {
+        const s = resolveAnimSpeeds(settings.animSpeeds);
+        return Math.max(180, Math.round(baseMs / (s.global * s[cat])));
+      };
+
       const spawnImpactBurst = (cx: number, cy: number, kind: 'left' | 'right' | 'both' | 'scratch' | 'whip') => {
         const fx = activeFxStyle();
         if (!fxLayer || fx === 'off' || activeFxCount >= MAX_FX_NODES) return;
         const now = performance.now();
-        if (now - lastImpactAt < 130) return;
+        const minGap = kind === 'left' || kind === 'right' || kind === 'both' ? Math.min(110, Math.max(55, slapMs(kind === 'both') * 0.45)) : 130;
+        if (now - lastImpactAt < minGap) return;
         lastImpactAt = now;
 
         const addFx = (parent: HTMLElement, el: HTMLElement, ms: number) => {
@@ -680,15 +693,15 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (!settings.enabled) return;
         lastMoveAt = performance.now();
         wasSleeping = st === 'sleep';
-        if (st === 'left_paw') { catSfx.pawSlap(false); triggerAction('left_paw', 340); }
-        else if (st === 'right_paw') { catSfx.pawSlap(true); triggerAction('right_paw', 340); }
-        else if (st === 'both_paws') { catSfx.bothSlap(); triggerAction('both_paws', 360); }
+        if (st === 'left_paw') { catSfx.pawSlap(false); triggerAction('left_paw', slapMs(false)); }
+        else if (st === 'right_paw') { catSfx.pawSlap(true); triggerAction('right_paw', slapMs(false)); }
+        else if (st === 'both_paws') { catSfx.bothSlap(); triggerAction('both_paws', slapMs(true)); }
         else if (st === 'drag_grab') { triggerAction('drag_grab', 1800); }
         else if (st === 'loading') { targetYaw = 0.25; triggerAction('loading', 2600); }
-        else if (st === 'meow') { targetYaw = 0.15; catSfx.meow(); triggerAction('meow', 1100); }
-        else if (st === 'purr_turn') { targetYaw = 0.35; catSfx.purr(); triggerAction('purr_turn', 2100); }
-        else if (st === 'spin_fall') { triggerAction('spin_fall', 1650); }
-        else if (st === 'stretch') { targetYaw = 0.78; triggerAction('stretch', 1500); }
+        else if (st === 'meow') { targetYaw = 0.15; catSfx.meow(); triggerAction('meow', scaledMs(1100, 'tricks')); }
+        else if (st === 'purr_turn') { targetYaw = 0.35; catSfx.purr(); triggerAction('purr_turn', scaledMs(2100, 'reactions')); }
+        else if (st === 'spin_fall') { triggerAction('spin_fall', scaledMs(1650, 'reactions')); }
+        else if (st === 'stretch') { targetYaw = 0.78; triggerAction('stretch', scaledMs(1500, 'tricks')); }
         else if (st === 'sleep') { targetYaw = 0.52; triggerAction('sleep', 3800); }
         else if (st === 'groom') { targetYaw = 0.42; triggerAction('groom', 2100); }
         else if (st === 'loaf') { targetYaw = 0.55; triggerAction('loaf', 3600); }
@@ -696,17 +709,17 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         else if (st === 'tail_chase') { triggerAction('tail_chase', 2100); }
         else if (st === 'scratch_ear') { targetYaw = 0.48; triggerAction('scratch_ear', 1900); }
         else if (st === 'stalk') { targetYaw = 0.32; triggerAction('stalk', 1500); }
-        else if (st === 'pounce') { targetYaw = 0.52; catSfx.bothSlap(); triggerAction('pounce', 700); }
+        else if (st === 'pounce') { targetYaw = 0.52; catSfx.bothSlap(); triggerAction('pounce', scaledMs(700, 'tricks')); }
         else if (st === 'eat') { targetYaw = 0.38; triggerAction('eat', 2600); }
         else if (st === 'scroll_scratch') {
           targetYaw = 0.72;
           catSfx.clawSwipe();
-          triggerAction('scroll_scratch', 440);
+          triggerAction('scroll_scratch', scaledMs(440, 'scroll'));
           spawnImpactBurst(posX, posY, 'scratch');
         } else if (st === 'scroll_tail_whip') {
           targetYaw = -0.82;
           catSfx.tailWhip();
-          triggerAction('scroll_tail_whip', 560);
+          triggerAction('scroll_tail_whip', scaledMs(560, 'scroll'));
           spawnImpactBurst(posX, posY, 'whip');
         }
       };
@@ -760,7 +773,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           }
           if (wasSleeping) {
             wasSleeping = false;
-            triggerAction('wake_up', 720);
+            triggerAction('wake_up', scaledMs(720, 'reactions'));
           }
           if (isLeftHeld) dragDist += moveDist;
 
@@ -775,14 +788,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           if (dizzyScore > 12.0 && overrideState !== 'spin_fall') {
             dizzyScore = 0;
             petScore = 0;
-            triggerAction('spin_fall', 1350);
+            triggerAction('spin_fall', scaledMs(1350, 'reactions'));
           } else if (petScore * settings.petSensitivity > 4.0 && overrideState !== 'spin_fall' && !isLeftHeld) {
             if (now - lastPurrSfxAt > 950) {
               lastPurrSfxAt = now;
               catSfx.purr();
             }
             targetYaw = 0.35;
-            triggerAction('purr_turn', 1250, false);
+            triggerAction('purr_turn', scaledMs(1250, 'reactions'), false);
             petScore = Math.min(petScore, 5.2);
           }
 
@@ -805,10 +818,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           if (rapidClicks.length >= 5) {
             rapidClicks = [];
             catSfx.meow();
-            triggerAction('meow', 950);
+            triggerAction('meow', scaledMs(950, 'tricks'));
           } else {
             catSfx.pawSlap(false);
-            triggerAction('left_paw', 340);
+            triggerAction('left_paw', slapMs(false));
           }
         }
         if (events & EVT_LEFT_UP) {
@@ -819,13 +832,13 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           lastMoveAt = now;
           wasSleeping = false;
           catSfx.pawSlap(true);
-          triggerAction('right_paw', 340);
+          triggerAction('right_paw', slapMs(false));
         }
         if (events & (EVT_MIDDLE_DOWN | EVT_DBLCLICK)) {
           lastMoveAt = now;
           wasSleeping = false;
           catSfx.bothSlap();
-          triggerAction('both_paws', 360);
+          triggerAction('both_paws', slapMs(true));
         }
         if ((events & EVT_WHEEL_DOWN) && now - lastScrollTime > 360) {
           lastMoveAt = now;
@@ -833,7 +846,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           lastScrollTime = now;
           targetYaw = 0.72;
           catSfx.clawSwipe();
-          triggerAction('scroll_scratch', 440);
+          triggerAction('scroll_scratch', scaledMs(440, 'scroll'));
           spawnImpactBurst(posX, posY, 'scratch');
         }
         if ((events & EVT_WHEEL_UP) && now - lastScrollTime > 360) {
@@ -842,7 +855,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           lastScrollTime = now;
           targetYaw = -0.82;
           catSfx.tailWhip();
-          triggerAction('scroll_tail_whip', 560);
+          triggerAction('scroll_tail_whip', scaledMs(560, 'scroll'));
           spawnImpactBurst(posX, posY, 'whip');
         }
         if (events & EVT_VOLUME) {
@@ -850,7 +863,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
           targetYaw = 0.2;
           catSfx.meow();
-          triggerAction('meow', 950);
+          triggerAction('meow', scaledMs(950, 'tricks'));
         }
         if ((events & EVT_TYPE_TAP) && settings.typingRhythm) {
           typingTap = 1.0;
@@ -1091,7 +1104,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           onBat: (nx) => {
             catSfx.toyBat();
             if (!overrideState && !isLeftHeld) {
-              triggerAction(nx >= 0 ? 'right_paw' : 'left_paw', 340);
+              triggerAction(nx >= 0 ? 'right_paw' : 'left_paw', slapMs(false));
             }
           },
         });
@@ -1180,6 +1193,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               typingHold,
               typingHappy,
               beatBounce: smoothPeak,
+              animSpeeds: settings.animSpeeds,
               hoverInteractive: false,
               reducedMotion: false,
             });
@@ -1216,6 +1230,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
                 speed: Math.hypot(ag.vx, ag.vy),
                 velX: ag.vx,
                 velY: ag.vy,
+                animSpeeds: settings.animSpeeds,
                 hoverInteractive: false,
                 reducedMotion: false,
               });

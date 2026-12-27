@@ -45,6 +45,30 @@ export interface OverlayRect {
   height: number;
 }
 
+export interface AnimSpeeds {
+  global: number;       // 0.4 .. 2.5 master multiplier
+  slapUp: number;       // 0.4 .. 3.0 paw raise (base 42ms)
+  slapDown: number;     // 0.4 .. 3.0 paw smash down (base 68ms)
+  walkRun: number;      // 0.4 .. 2.5 walk trot & run gallop
+  scroll: number;       // 0.4 .. 2.5 scroll scratch & tail whip
+  drag: number;         // 0.4 .. 2.5 drag play-bow & wag
+  idle: number;         // 0.4 .. 2.5 idle breath, sit, loaf, sleep
+  tricks: number;       // 0.4 .. 2.5 meow, stretch, groom, knead, tail chase, scratch ear, stalk, pounce, eat
+  reactions: number;    // 0.4 .. 2.5 belly rub, dizzy spin, wake up, loading
+}
+
+export const DEFAULT_ANIM_SPEEDS: AnimSpeeds = {
+  global: 1.0,
+  slapUp: 1.0,
+  slapDown: 1.0,
+  walkRun: 1.0,
+  scroll: 1.0,
+  drag: 1.0,
+  idle: 1.0,
+  tricks: 1.0,
+  reactions: 1.0,
+};
+
 export interface CatSettings {
   enabled: boolean;
   hideOsCursor: boolean;
@@ -89,6 +113,7 @@ export interface CatSettings {
   autoStart: boolean;
   autoCheckUpdates: boolean;
   gpuMode: GpuMode;
+  animSpeeds: AnimSpeeds;
 }
 
 export interface UpdateInfo {
@@ -156,6 +181,7 @@ export const DEFAULT_SETTINGS: CatSettings = {
   autoStart: false,
   autoCheckUpdates: true,
   gpuMode: 'auto',
+  animSpeeds: { ...DEFAULT_ANIM_SPEEDS },
 };
 
 export interface FurPalette {

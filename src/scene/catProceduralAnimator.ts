@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CatAnimState } from './catCursorRig';
+import { DEFAULT_ANIM_SPEEDS, type AnimSpeeds } from '../types';
 
 interface BoneEntry {
   bone: THREE.Bone;
@@ -34,8 +35,41 @@ export interface ProceduralInput {
   beatBounce?: number;   // 0..1 audio peak bounce from system output meter
   aimPitch?: number;     // -1 = cursor below cat, 0 = level, +1 = cursor above cat
   aimReach?: number;     // 0.45..1.35 normalized distance to click point
+  animSpeeds?: Partial<AnimSpeeds>;
   hoverInteractive: boolean;
   reducedMotion: boolean;
+}
+
+export const SLAP_BASE_UP_SEC = 0.042;
+export const SLAP_BASE_DOWN_SEC = 0.068;
+export const SLAP_BASE_HOLD_SEC = 0.048;
+export const SLAP_BASE_RET_SEC = 0.082;
+
+export function resolveAnimSpeeds(raw?: Partial<AnimSpeeds>): AnimSpeeds {
+  if (!raw) return DEFAULT_ANIM_SPEEDS;
+  const fin = (v: unknown, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : 1.0;
+  return {
+    global: fin(raw.global, 0.4, 2.5),
+    slapUp: fin(raw.slapUp, 0.4, 3.0),
+    slapDown: fin(raw.slapDown, 0.4, 3.0),
+    walkRun: fin(raw.walkRun, 0.4, 2.5),
+    scroll: fin(raw.scroll, 0.4, 2.5),
+    drag: fin(raw.drag, 0.4, 2.5),
+    idle: fin(raw.idle, 0.4, 2.5),
+    tricks: fin(raw.tricks, 0.4, 2.5),
+    reactions: fin(raw.reactions, 0.4, 2.5),
+  };
+}
+
+export function computeSlapDurations(raw?: Partial<AnimSpeeds>, isBoth = false) {
+  const s = resolveAnimSpeeds(raw);
+  const g = s.global;
+  const up = Math.max(0.015, SLAP_BASE_UP_SEC / (g * s.slapUp));
+  const down = Math.max(0.025, SLAP_BASE_DOWN_SEC / (g * s.slapDown));
+  const hold = Math.max(0.020, (isBoth ? SLAP_BASE_HOLD_SEC + 0.004 : SLAP_BASE_HOLD_SEC) / (g * Math.sqrt(s.slapDown)));
+  const ret = Math.max(0.030, (isBoth ? SLAP_BASE_RET_SEC + 0.004 : SLAP_BASE_RET_SEC) / (g * Math.sqrt(s.slapDown)));
+  return { up, down, hold, ret, total: up + down + hold + ret };
 }
 
 export type CatEyeMood = 'normal' | 'happy' | 'sleep' | 'dizzy' | 'loading';
@@ -119,6 +153,12 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
   let blinkElapsed = -1;
   let nextEarTwitchAt = 3.2;
   let earTwitchElapsed = -1;
+  // Category-accumulated phase clocks so live speed slider changes NEVER jump!
+  let idleClock = 0;
+  let dragClock = 0;
+  let trickClock = 0;
+  let reactClock = 0;
+  let scrollClock = 0;
 
   const targets = new Map<string, { rx: number; ry: number; rz: number; sy: number; stretch: number }>();
   const hipsOffset = { x: 0, y: 0, z: 0 };
@@ -233,6 +273,22 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       const typingHold = input.typingHold ?? 0;
       const typingHappy = input.typingHappy ?? false;
       const beatBounce = input.beatBounce ?? 0;
+      const speeds = resolveAnimSpeeds(input.animSpeeds);
+      const gSpd = speeds.global;
+      const walkRunSpd = gSpd * speeds.walkRun;
+      const scrollSpd = gSpd * speeds.scroll;
+      const dragSpd = gSpd * speeds.drag;
+      const idleSpd = gSpd * speeds.idle;
+      const trickSpd = gSpd * speeds.tricks;
+      const reactSpd = gSpd * speeds.reactions;
+      idleClock += dt * idleSpd;
+      dragClock += dt * dragSpd;
+      trickClock += dt * trickSpd;
+      reactClock += dt * reactSpd;
+      scrollClock += dt * scrollSpd;
+      const sTScroll = stateTime * scrollSpd;
+      const sTTrick = stateTime * trickSpd;
+      const sTReact = stateTime * reactSpd;
       clearTargets();
 
       // Silky damped spring tail physics (no twitching!)
@@ -246,9 +302,9 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       // Smooth readable cartoon gait speeds (Walk 0.78s trot, Run 0.50s gallop)
       const gaitFreq =
         state === 'run'
-          ? (TAU / 0.50) * clamp(speed / 600, 0.85, 1.2)
+          ? (TAU / 0.50) * clamp(speed / 600, 0.85, 1.2) * walkRunSpd
           : state === 'walk'
-            ? (TAU / 0.78) * clamp(speed / 220, 0.75, 1.25)
+            ? (TAU / 0.78) * clamp(speed / 220, 0.75, 1.25) * walkRunSpd
             : 0;
       gaitPhase += gaitFreq * dt;
 
@@ -282,17 +338,17 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       let eyeMood: CatEyeMood = 'normal';
 
       if (state === 'idle') {
-        const s = Math.sin(elapsed * 2.1);
+        const s = Math.sin(idleClock * 2.1);
         hipsOffset.y = s * 0.014;
         targetSquash = 1.0 + s * 0.024;
         setT('Spine_01', s * 0.03);
         setT('Spine_02', -s * 0.022);
-        setT('Head', s * 0.035 + (hoverInteractive ? -0.08 : 0), 0, Math.sin(elapsed * 1.2) * 0.05);
+        setT('Head', s * 0.035 + (hoverInteractive ? -0.08 : 0), 0, Math.sin(idleClock * 1.2) * 0.05);
         setT('Ear_L', (hoverInteractive ? -0.15 : 0) + twitch, 0, -0.04 * s + twitch * 0.35);
         setT('Ear_R', hoverInteractive ? -0.15 : 0, 0, 0.04 * s);
-        setTailWave(0, 1.9, 0.16, elapsed, 0, 0.9);
+        setTailWave(0, 1.9, 0.16, idleClock, 0, 0.9);
         setEyes(blinkY);
-        dampRate = 6.5;
+        dampRate = 6.5 * idleSpd;
       } else if (state === 'walk') {
         // Bouncy anime 4-beat diagonal trot with cute figure-8 hip sway! (0.72s cycle)
         const legC = (p: number, front: boolean) => {
@@ -329,7 +385,7 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Ear_R', Math.sin(gaitPhase * 2 + 0.45) * 0.12, 0, 0.05);
         setTailWave(-0.14, 1.0, 0.22, gaitPhase, 0, 1.0);
         setEyes(blinkY);
-        dampRate = 13;
+        dampRate = 13 * walkRunSpd;
       } else if (state === 'run') {
         // Smooth soaring airborne gallop (0.50s cycle)
         const ext = Math.sin(gaitPhase);
@@ -351,52 +407,56 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('BL_Up_R', 0.96 * ext + 0.25);
         setTailWave(-0.92, 1.0, 0.08, gaitPhase, 0, 0.6);
         setEyes(1.04);
-        dampRate = 14;
+        dampRate = 14 * walkRunSpd;
       } else if (state === 'left_paw' || state === 'right_paw') {
-        // Ultra-crisp PAW-ONLY overhead-to-floor slap! (0.34s, direct keyframe snap = ZERO damping lag!)
+        // Ultra-snappy PAW-ONLY overhead-to-floor slap!
+        // Default: 42ms instant wind-up UP -> 68ms crisp smash DOWN -> 48ms hold -> 82ms return (240ms total)
         // Flare outward (rz = sgn * 0.58) so the raised paw clears the big cheek/head cleanly!
         const isL = state === 'left_paw';
         const sgn = isL ? -1 : 1;
         const side = isL ? 'L' : 'R';
-        const u = clamp(stateTime / 0.34, 0, 1);
+        const { up, down, hold, ret } = computeSlapDurations(speeds, false);
 
-        if (u < 0.32) {
-          // 1) Fast raise HIGH outside the cheek/ear (100% visible — never enters head!)
-          const k = Math.sin((u / 0.32) * Math.PI * 0.5);
+        if (stateTime < up) {
+          // 1) Blazing-fast wind-up HIGH outside cheek/ear
+          const p = clamp(stateTime / up, 0, 1);
+          const k = 1 - Math.pow(1 - p, 3);
           setT(`FL_Up_${side}`, -2.18 * k, 0, sgn * 0.58 * k, undefined, 1 + 0.42 * k);
           setT(`FL_Low_${side}`, 0.08 * k);
-        } else if (u < 0.46) {
-          // 2) Lightning 48ms DOWNWARD SMASH straight to the floor!
-          const k = (u - 0.32) / 0.14;
-          const snap = k * k;
+        } else if (stateTime < up + down) {
+          // 2) Crisp accelerating DOWNWARD SMASH straight to the floor
+          const k = clamp((stateTime - up) / down, 0, 1);
+          const snap = Math.pow(k, 2.2);
           setT(`FL_Up_${side}`, -2.18 + (2.18 - 0.42) * snap, 0, sgn * (0.58 - 0.52 * snap), undefined, 1.42 - 0.24 * snap);
           setT(`FL_Low_${side}`, 0.08 + 0.14 * snap);
           if (k > 0.35) impactFx = isL ? 'left' : 'right';
-        } else if (u < 0.64) {
-          // 3) Crisp floor-contact hold!
+        } else if (stateTime < up + down + hold) {
+          // 3) Crisp floor-contact hold
           setT(`FL_Up_${side}`, -0.42, 0, sgn * 0.06, undefined, 1.18);
           setT(`FL_Low_${side}`, 0.22);
           impactFx = isL ? 'left' : 'right';
         } else {
           // 4) Smooth return to standing rest
-          const rem = Math.pow(1 - (u - 0.64) / 0.36, 2);
+          const p = clamp((stateTime - up - down - hold) / ret, 0, 1);
+          const rem = Math.pow(1 - p, 2);
           setT(`FL_Up_${side}`, -0.42 * rem, 0, sgn * 0.06 * rem, undefined, 1 + 0.18 * rem);
           setT(`FL_Low_${side}`, 0.22 * rem);
         }
         setEyes(1.0);
       } else if (state === 'both_paws') {
-        // Ultra-crisp DOUBLE-PAW overhead-to-floor slap! (0.36s, flared clear of cheeks!)
-        const u = clamp(stateTime / 0.36, 0, 1);
+        // Ultra-snappy DOUBLE-PAW overhead-to-floor slap!
+        const { up, down, hold, ret } = computeSlapDurations(speeds, true);
 
-        if (u < 0.32) {
-          const k = Math.sin((u / 0.32) * Math.PI * 0.5);
+        if (stateTime < up) {
+          const p = clamp(stateTime / up, 0, 1);
+          const k = 1 - Math.pow(1 - p, 3);
           setT('FL_Up_L', -2.18 * k, 0, -0.58 * k, undefined, 1 + 0.40 * k);
           setT('FL_Low_L', 0.08 * k);
           setT('FL_Up_R', -2.18 * k, 0, 0.58 * k, undefined, 1 + 0.40 * k);
           setT('FL_Low_R', 0.08 * k);
-        } else if (u < 0.46) {
-          const k = (u - 0.32) / 0.14;
-          const snap = k * k;
+        } else if (stateTime < up + down) {
+          const k = clamp((stateTime - up) / down, 0, 1);
+          const snap = Math.pow(k, 2.2);
           const ang = -2.18 + (2.18 - 0.42) * snap;
           const low = 0.08 + 0.14 * snap;
           const ext = 1.40 - 0.22 * snap;
@@ -405,14 +465,15 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setT('FL_Up_R', ang, 0, 0.58 - 0.52 * snap, undefined, ext);
           setT('FL_Low_R', low);
           if (k > 0.35) impactFx = 'both';
-        } else if (u < 0.64) {
+        } else if (stateTime < up + down + hold) {
           setT('FL_Up_L', -0.42, 0, -0.06, undefined, 1.18);
           setT('FL_Low_L', 0.22);
           setT('FL_Up_R', -0.42, 0, 0.06, undefined, 1.18);
           setT('FL_Low_R', 0.22);
           impactFx = 'both';
         } else {
-          const rem = Math.pow(1 - (u - 0.64) / 0.36, 2);
+          const p = clamp((stateTime - up - down - hold) / ret, 0, 1);
+          const rem = Math.pow(1 - p, 2);
           setT('FL_Up_L', -0.42 * rem, 0, -0.06 * rem, undefined, 1 + 0.18 * rem);
           setT('FL_Low_L', 0.22 * rem);
           setT('FL_Up_R', -0.42 * rem, 0, 0.06 * rem, undefined, 1 + 0.18 * rem);
@@ -421,10 +482,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.0);
       } else if (state === 'scroll_scratch') {
         // Cute clean 3/4 side downward paw swipe (readable 2D silhouette, zero awkward front foreshortening!)
-        const u = clamp(stateTime / 0.44, 0, 1);
+        const u = clamp(sTScroll / 0.44, 0, 1);
         const env = Math.sin(u * Math.PI);
         const swipe = Math.sin(u * Math.PI * 2);
-        dampRate = 18;
+        dampRate = 18 * scrollSpd;
         hipsOffset.y = -0.04 * env;
         targetSquash = 1 - 0.08 * env;
         setT('Hips', 0.14 * env);
@@ -438,15 +499,15 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Low_R', (0.18 + Math.max(0, swipe) * 0.22) * env);
         setT('FL_Up_L', (-0.32 - Math.min(0, swipe) * 0.45) * env);
         // Graceful S-curved upright tail (never stiff straight stick!)
-        setTailWave(-0.10, 3.2, 0.24, elapsed, 0.18, 0.9);
+        setTailWave(-0.10, 3.2, 0.24, scrollClock, 0.18, 0.9);
         setEyes(0.84);
         if (u > 0.18 && u < 0.82) impactFx = 'scratch';
       } else if (state === 'scroll_tail_whip') {
         // Graceful wide sweeping horizontal tail-whip arc (0.56s — NO flipping!)
-        const u = clamp(stateTime / 0.56, 0, 1);
+        const u = clamp(sTScroll / 0.56, 0, 1);
         const env = Math.sin(u * Math.PI);
         const whip = Math.sin(u * TAU - 0.35);
-        dampRate = 14;
+        dampRate = 14 * scrollSpd;
         hipsOffset.y = 0.06 * env;
         shadowLift = 0.04 * env;
         targetSquash = 1 + 0.07 * env;
@@ -470,9 +531,9 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         if (u > 0.15 && u < 0.85) impactFx = 'whip';
       } else if (state === 'drag_grab') {
         // Clean steady play-bow drag pose — rotates smoothly in FULL 360° along cursor direction!
-        const tug = Math.sin(elapsed * 7.5) * 0.032;
-        const tailWag = Math.sin(elapsed * 6.5) * 0.22;
-        dampRate = 14;
+        const tug = Math.sin(dragClock * 7.5) * 0.032;
+        const tailWag = Math.sin(dragClock * 6.5) * 0.22;
+        dampRate = 14 * dragSpd;
         hipsOffset.y = 0.03 + tug * 0.25;
         targetSquash = 0.96;
         setT('Hips', 0.24);
@@ -488,31 +549,31 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Low_R', 0.14);
         setT('BL_Up_L', 0.12);
         setT('BL_Up_R', 0.12);
-        setTailWave(0.14, 3.0, 0.18, elapsed, tailWag * 0.5, 0.9);
+        setTailWave(0.14, 3.0, 0.18, dragClock, tailWag * 0.5, 0.9);
         setEyes(1.06);
       } else if (state === 'loading') {
         // Exact reference "Load" pose: neat upright sit + curious head circle + forehead spinner!
-        const s = Math.sin(elapsed * 2.2);
-        const tilt = Math.sin(elapsed * 2.6) * 0.18;
+        const s = Math.sin(reactClock * 2.2);
+        const tilt = Math.sin(reactClock * 2.6) * 0.18;
         hipsOffset.y = -0.09 + s * 0.008;
         hipsOffset.z = -0.02;
         setT('Hips', -0.40);
         setT('Spine_01', -0.22);
         setT('Spine_02', 0.10);
-        setT('Head', 0.34 + Math.cos(elapsed * 2.6) * 0.06, Math.sin(elapsed * 1.4) * 0.12, tilt);
+        setT('Head', 0.34 + Math.cos(reactClock * 2.6) * 0.06, Math.sin(reactClock * 1.4) * 0.12, tilt);
         setT('Ear_L', -0.10, 0, -0.08 + twitch * 0.4);
         setT('Ear_R', -0.10, 0, 0.08);
         setT('FL_Up_L', 0.36);
         setT('FL_Up_R', 0.36);
         setT('BL_Up_L', -0.82, 0, -0.14);
         setT('BL_Up_R', -0.82, 0, 0.14);
-        setTailWave(-0.84, 1.6, 0.12, elapsed, 0.48, 0.35);
+        setTailWave(-0.84, 1.6, 0.12, reactClock, 0.48, 0.35);
         setEyes(1.12);
         eyeMood = 'loading';
-        dampRate = 10;
+        dampRate = 10 * reactSpd;
       } else if (state === 'meow') {
         // Exact reference "Volume / MEOW" pose: happy head tipped back singing + joyful bounce + ^_^ eyes!
-        const u = clamp(stateTime / 0.85, 0, 1);
+        const u = clamp(sTTrick / 0.85, 0, 1);
         const env = Math.sin(u * Math.PI);
         const chirp = Math.abs(Math.sin(u * Math.PI * 3.0));
         hipsOffset.y = 0.09 * env + chirp * 0.03 * env;
@@ -521,18 +582,18 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Hips', -0.24 * env);
         setT('Spine_01', -0.10 * env);
         setT('Spine_02', -0.14 * env);
-        setT('Head', -0.44 * env - chirp * 0.08 * env, 0, Math.sin(elapsed * 11) * 0.08 * env);
+        setT('Head', -0.44 * env - chirp * 0.08 * env, 0, Math.sin(trickClock * 11) * 0.08 * env);
         setT('Ear_L', -0.18 * env, 0, -0.12 * env);
         setT('Ear_R', -0.18 * env, 0, 0.12 * env);
         setT('FL_Up_L', -0.45 * env + chirp * 0.25 * env, 0, -0.12 * env);
         setT('FL_Up_R', -0.45 * env + chirp * 0.25 * env, 0, 0.12 * env);
-        setTailWave(0.18 * env, 4.2, 0.22, elapsed, 0, 0.7);
+        setTailWave(0.18 * env, 4.2, 0.22, trickClock, 0, 0.7);
         setEyes(0.28);
         eyeMood = 'happy';
-        dampRate = 18;
+        dampRate = 18 * trickSpd;
       } else if (state === 'stretch') {
         // Classic cozy arch-back yoga cat stretch!
-        const u = clamp(stateTime / 1.4, 0, 1);
+        const u = clamp(sTTrick / 1.4, 0, 1);
         const arch = Math.pow(Math.sin(u * Math.PI), 0.75);
         hipsOffset.y = 0.04 * arch;
         targetSquash = 1 + 0.1 * arch;
@@ -546,12 +607,12 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Up_R', -0.82 * arch, 0, 0.05 * arch, undefined, 1 + 0.16 * arch);
         setT('BL_Up_L', 0.32 * arch);
         setT('BL_Up_R', 0.32 * arch);
-        setTailWave(0.22 * arch, 2.2, 0.14, elapsed, 0, 0.6);
+        setTailWave(0.22 * arch, 2.2, 0.14, trickClock, 0, 0.6);
         setEyes(0.26);
         eyeMood = 'happy';
-        dampRate = 10;
+        dampRate = 10 * trickSpd;
       } else if (state === 'sit') {
-        const s = Math.sin(elapsed * 2.0);
+        const s = Math.sin(idleClock * 2.0);
         hipsOffset.y = -0.09 + s * 0.008;
         hipsOffset.z = -0.02;
         setT('Hips', -0.38);
@@ -562,11 +623,11 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Up_R', 0.36);
         setT('BL_Up_L', -0.82, 0, -0.14);
         setT('BL_Up_R', -0.82, 0, 0.14);
-        setTailWave(-0.82, 1.3, 0.10, elapsed, 0.45, 0.35);
+        setTailWave(-0.82, 1.3, 0.10, idleClock, 0.45, 0.35);
         setEyes(blinkY);
-        dampRate = 9;
+        dampRate = 9 * idleSpd;
       } else if (state === 'lie_down') {
-        const s = Math.sin(elapsed * 1.8);
+        const s = Math.sin(idleClock * 1.8);
         hipsOffset.y = -0.15 + s * 0.008;
         setT('Spine_01', 0.04);
         setT('Head', 0.12 + s * 0.03, 0, 0.08);
@@ -574,13 +635,13 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Up_R', -1.18, 0, 0.06);
         setT('BL_Up_L', -1.12, 0, -0.16);
         setT('BL_Up_R', -1.12, 0, 0.16);
-        setTailWave(-1.12, 1.0, 0.06, elapsed, 0.55, 0.15);
+        setTailWave(-1.12, 1.0, 0.06, idleClock, 0.55, 0.15);
         setEyes(0.30);
         eyeMood = 'sleep';
-        dampRate = 7.5;
+        dampRate = 7.5 * idleSpd;
       } else if (state === 'sleep') {
-        const br = Math.sin(elapsed * 1.9);
-        const tw = Math.max(0, Math.sin(elapsed * 2.6)) * 0.14;
+        const br = Math.sin(idleClock * 1.9);
+        const tw = Math.max(0, Math.sin(idleClock * 2.6)) * 0.14;
         hipsOffset.y = -0.17 + br * 0.016;
         targetSquash = 1 + br * 0.04;
         setT('Spine_01', 0.04 + br * 0.03);
@@ -600,9 +661,9 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Tail_06', 0.05, 0.10, 0.24 + tw * 0.6);
         setEyes(0.16);
         eyeMood = 'sleep';
-        dampRate = 6.5;
+        dampRate = 6.5 * idleSpd;
       } else if (state === 'wake_up') {
-        const u = clamp(stateTime / 0.72, 0, 1);
+        const u = clamp(sTReact / 0.72, 0, 1);
         const bow = Math.pow(Math.sin(u * Math.PI), 0.72);
         hipsOffset.y = -bow * 0.02;
         targetSquash = 1 - bow * 0.06;
@@ -616,18 +677,18 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Low_R', -bow * 0.08);
         setT('BL_Up_L', -bow * 0.16);
         setT('BL_Up_R', -bow * 0.16);
-        setTailWave(bow * 0.10, 2.2, 0.14, elapsed, 0, 0.5);
+        setTailWave(bow * 0.10, 2.2, 0.14, reactClock, 0, 0.5);
         setEyes(0.22 + 0.78 * Math.min(1, u * 1.5));
         eyeMood = u < 0.55 ? 'happy' : 'normal';
-        dampRate = 16;
+        dampRate = 16 * reactSpd;
       } else if (state === 'purr_turn') {
         // Cozy belly-rub / side-lying playful roll ("elus kucing"):
         // Flops happily onto its side, rocks gently showing belly, bats front paws in the air, ^_^ eyes!
-        const enter = clamp(stateTime / 0.30, 0, 1);
+        const enter = clamp(sTReact / 0.30, 0, 1);
         const env = 1 - Math.pow(1 - enter, 3);
-        const sway = reducedMotion ? 0 : Math.sin(elapsed * 4.6);
-        const bat = reducedMotion ? 0 : Math.sin(elapsed * 8.4);
-        const purrBob = Math.sin(elapsed * 11.0) * 0.012;
+        const sway = reducedMotion ? 0 : Math.sin(reactClock * 4.6);
+        const bat = reducedMotion ? 0 : Math.sin(reactClock * 8.4);
+        const purrBob = Math.sin(reactClock * 11.0) * 0.012;
 
         hipsOffset.x = 0.28 * env;
         hipsOffset.y = (0.18 + purrBob) * Math.min(1, enter);
@@ -640,7 +701,7 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Spine_01', -0.08 * env, sway * 0.10 * env, 0);
         setT('Spine_02', -0.06 * env, -sway * 0.10 * env, 0);
         // Cute tilted head leaning into the hand rubbing it
-        setT('Head', -0.22 * env + Math.sin(elapsed * 6.0) * 0.06, -0.18 * env + sway * 0.14, 0.16 * env);
+        setT('Head', -0.22 * env + Math.sin(reactClock * 6.0) * 0.06, -0.18 * env + sway * 0.14, 0.16 * env);
         setT('Ear_L', 0.14 * env, 0, -0.08 * env + sway * 0.06);
         setT('Ear_R', 0.14 * env, 0, 0.08 * env - sway * 0.06);
         // Front paws curled & playfully batting/kneading the air!
@@ -653,14 +714,14 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('BL_Low_L', 0.42 * env);
         setT('BL_Up_R', (-0.52 + bat * 0.14) * env, 0, 0.18 * env);
         setT('BL_Low_R', 0.42 * env);
-        setTailWave(-0.18 * env, 3.8, 0.28, elapsed, 0.35 * env, 0.5);
+        setTailWave(-0.18 * env, 3.8, 0.28, reactClock, 0.35 * env, 0.5);
         setEyes(0.22);
         eyeMood = 'happy';
-        dampRate = 12;
+        dampRate = 12 * reactSpd;
       } else if (state === 'spin_fall') {
         // Exact reference "Shake hard" pose: spin -> hilarious flop upside-down onto back kicking all 4 paws!
-        const u = clamp(stateTime / 1.45, 0, 1);
-        const kick = Math.sin(elapsed * 22);
+        const u = clamp(sTReact / 1.45, 0, 1);
+        const kick = Math.sin(reactClock * 22);
         if (u < 0.28) {
           const k = u / 0.28;
           hipsOffset.y = Math.sin(k * Math.PI) * 0.18;
@@ -669,13 +730,13 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           eyeMood = 'dizzy';
         } else if (u < 0.78) {
           hipsOffset.y = 0.24 + Math.abs(kick) * 0.03;
-          setT('Root', 0, 0, Math.PI + Math.sin(elapsed * 12) * 0.12);
-          setT('Head', -0.14, Math.sin(elapsed * 10) * 0.18, 0);
+          setT('Root', 0, 0, Math.PI + Math.sin(reactClock * 12) * 0.12);
+          setT('Head', -0.14, Math.sin(reactClock * 10) * 0.18, 0);
           setT('FL_Up_L', -0.75 + kick * 0.45, 0, -0.35);
           setT('FL_Up_R', -0.75 - kick * 0.45, 0, 0.35);
           setT('BL_Up_L', 0.65 - kick * 0.45, 0, -0.28);
           setT('BL_Up_R', 0.65 + kick * 0.45, 0, 0.28);
-          setTailWave(0.12, 5.2, 0.28, elapsed, 0, 1.0);
+          setTailWave(0.12, 5.2, 0.28, reactClock, 0, 1.0);
           eyeMood = 'dizzy';
         } else {
           const k = (u - 0.78) / 0.22;
@@ -685,14 +746,14 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           eyeMood = 'dizzy';
         }
         setEyes(1.0);
-        dampRate = 14;
+        dampRate = 14 * reactSpd;
       } else if (state === 'loaf') {
         // Warm cozy bread-bun loaf: legs tucked snug beneath chest, serene sleepy blink
-        const br = Math.sin(elapsed * 1.9);
+        const br = Math.sin(idleClock * 1.9);
         hipsOffset.y = -0.105 + br * 0.008;
         targetSquash = 0.88 - br * 0.02;
         setT('Spine_01', 0.06, 0, 0);
-        setT('Head', 0.14 + br * 0.03, 0, Math.sin(elapsed * 0.9) * 0.06);
+        setT('Head', 0.14 + br * 0.03, 0, Math.sin(idleClock * 0.9) * 0.06);
         setT('FL_Up_L', -1.32, 0, -0.10);
         setT('FL_Low_L', 1.25);
         setT('FL_Up_R', -1.32, 0, 0.10);
@@ -706,11 +767,11 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Tail_03', 0.14, 0.28, 0.36);
         setEyes(0.45);
         eyeMood = 'normal';
-        dampRate = 8;
+        dampRate = 8 * idleSpd;
       } else if (state === 'groom') {
         // Cute face-wash paw lick cycle
-        const w = Math.sin(elapsed * 6.8);
-        const lift = 0.5 + 0.5 * Math.sin(elapsed * 6.8 - 0.6);
+        const w = Math.sin(trickClock * 6.8);
+        const lift = 0.5 + 0.5 * Math.sin(trickClock * 6.8 - 0.6);
         hipsOffset.y = -0.04;
         setT('Hips', -0.28);
         setT('Spine_02', -0.18);
@@ -719,28 +780,28 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Low_L', 0.95 + w * 0.28);
         setT('BL_Up_L', -0.95, 0, -0.18);
         setT('BL_Up_R', -0.95, 0, 0.18);
-        setTailWave(-0.22, 2.2, 0.18, elapsed, 0.2, 0.5);
+        setTailWave(-0.22, 2.2, 0.18, trickClock, 0.2, 0.5);
         setEyes(lift > 0.55 ? 0.22 : blinkY);
         eyeMood = lift > 0.55 ? 'happy' : 'normal';
-        dampRate = 14;
+        dampRate = 14 * trickSpd;
       } else if (state === 'knead') {
         // Rhythmic alternating soft biscuit-making paws
-        const k = Math.sin(elapsed * 8.6);
+        const k = Math.sin(trickClock * 8.6);
         hipsOffset.y = -0.03 + Math.abs(k) * 0.015;
         targetSquash = 0.96 + Math.abs(k) * 0.04;
         setT('Spine_02', 0.08 + k * 0.04);
-        setT('Head', 0.10 + Math.sin(elapsed * 4.3) * 0.05, 0, Math.sin(elapsed * 2.15) * 0.06);
+        setT('Head', 0.10 + Math.sin(trickClock * 4.3) * 0.05, 0, Math.sin(trickClock * 2.15) * 0.06);
         setT('FL_Up_L', -0.45 + k * 0.42);
         setT('FL_Low_L', 0.35 - k * 0.25);
         setT('FL_Up_R', -0.45 - k * 0.42);
         setT('FL_Low_R', 0.35 + k * 0.25);
-        setTailWave(0.12, 3.4, 0.22, elapsed, 0, 0.7);
+        setTailWave(0.12, 3.4, 0.22, trickClock, 0, 0.7);
         setEyes(0.24);
         eyeMood = 'happy';
-        dampRate = 14;
+        dampRate = 14 * trickSpd;
       } else if (state === 'tail_chase') {
         // Playful tight spinning loop chasing its own tail
-        const sp = elapsed * 9.5;
+        const sp = trickClock * 9.5;
         hipsOffset.y = 0.04 * Math.abs(Math.sin(sp));
         setT('Root', 0, sp, Math.sin(sp) * 0.10);
         setT('Spine_01', 0, 0.25, 0);
@@ -750,25 +811,25 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Up_R', -Math.sin(sp) * 0.52);
         setT('BL_Up_L', -Math.sin(sp) * 0.45);
         setT('BL_Up_R', Math.sin(sp) * 0.45);
-        setTailWave(0.18, 8.0, 0.52, elapsed, 0.65, 1.0);
+        setTailWave(0.18, 8.0, 0.52, trickClock, 0.65, 1.0);
         setEyes(1.08);
-        dampRate = 16;
+        dampRate = 16 * trickSpd;
       } else if (state === 'scratch_ear') {
         // Adorable rapid hind-leg flutter behind the ear
-        const fl = Math.sin(elapsed * 24);
+        const fl = Math.sin(trickClock * 24);
         hipsOffset.y = -0.05;
         setT('Hips', -0.22, 0.14, 0.12);
         setT('Head', 0.12, -0.20, -0.34);
         setT('Ear_L', 0.18 + fl * 0.16, 0, -0.24);
         setT('BL_Up_L', -1.82 + fl * 0.18, 0.22, -0.26);
         setT('BL_Low_L', 0.92 + fl * 0.24);
-        setTailWave(-0.18, 2.8, 0.16, elapsed, 0.2, 0.5);
+        setTailWave(-0.18, 2.8, 0.16, trickClock, 0.2, 0.5);
         setEyes(0.24);
         eyeMood = 'happy';
-        dampRate = 16;
+        dampRate = 16 * trickSpd;
       } else if (state === 'stalk') {
         // Low crouch + irresistible butt wiggle anticipation!
-        const wig = Math.sin(elapsed * 20);
+        const wig = Math.sin(trickClock * 20);
         hipsOffset.y = -0.09;
         targetSquash = 0.84;
         setT('Hips', 0.14, wig * 0.16, wig * 0.18);
@@ -778,11 +839,11 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('Ear_R', 0.22, 0, 0.16);
         setT('FL_Up_L', -0.62);
         setT('FL_Up_R', -0.62);
-        setTailWave(-0.34, 9.0, 0.32, elapsed, wig * 0.4, 1.0);
+        setTailWave(-0.34, 9.0, 0.32, trickClock, wig * 0.4, 1.0);
         setEyes(1.16);
-        dampRate = 16;
+        dampRate = 16 * trickSpd;
       } else if (state === 'pounce') {
-        const u = clamp(stateTime / 0.52, 0, 1);
+        const u = clamp(sTTrick / 0.52, 0, 1);
         const arc = Math.sin(u * Math.PI);
         hipsOffset.y = arc * 0.36;
         shadowLift = hipsOffset.y;
@@ -793,29 +854,29 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setT('FL_Up_R', -1.28 * arc);
         setT('BL_Up_L', 0.88 * arc);
         setT('BL_Up_R', 0.88 * arc);
-        setTailWave(0.18, 5.0, 0.24, elapsed, 0, 1.0);
+        setTailWave(0.18, 5.0, 0.24, trickClock, 0, 1.0);
         setEyes(1.14);
-        dampRate = 20;
+        dampRate = 20 * trickSpd;
       } else if (state === 'eat') {
         // Happy rhythmic nibbling bob at the Food Bowl
-        const nib = Math.sin(elapsed * 11);
+        const nib = Math.sin(trickClock * 11);
         hipsOffset.y = -0.05 + nib * 0.012;
         setT('Spine_02', 0.22 + nib * 0.08);
         setT('Head', 0.48 + nib * 0.22, 0, nib * 0.04);
         setT('FL_Up_L', -0.35);
         setT('FL_Up_R', -0.35);
-        setTailWave(0.08, 4.2, 0.24, elapsed, 0, 0.8);
+        setTailWave(0.08, 4.2, 0.24, trickClock, 0, 0.8);
         setEyes(nib > 0.25 ? 0.24 : blinkY);
         eyeMood = nib > 0.25 ? 'happy' : 'normal';
-        dampRate = 14;
+        dampRate = 14 * trickSpd;
       } else {
-        const s = Math.sin(elapsed * 2.1);
+        const s = Math.sin(idleClock * 2.1);
         hipsOffset.y = s * 0.016;
         setT('Spine_01', s * 0.025, 0, 0);
-        setT('Head', s * 0.042, Math.sin(elapsed * 0.65) * 0.06, s * 0.055);
-        setTailWave(0, 1.9, 0.19, elapsed, 0, 0.9);
+        setT('Head', s * 0.042, Math.sin(idleClock * 0.65) * 0.06, s * 0.055);
+        setTailWave(0, 1.9, 0.19, idleClock, 0, 0.9);
         setEyes(blinkY);
-        dampRate = 9;
+        dampRate = 9 * idleSpd;
       }
 
       // Cute rhythmic typing reaction: crisp blink + ^_^ burst + gentle bongo paw, ear flick & tail sway

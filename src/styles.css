@@ -1193,6 +1193,20 @@ body.settings-body {
   background: var(--nm-peach-soft);
   color: #e96f51;
 }
+.kc-chip-btn {
+  border: none;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--nm-surface);
+  color: var(--nm-muted);
+  box-shadow: var(--nm-out-sm);
+  cursor: pointer;
+  transition: transform 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.kc-chip-btn:hover { color: var(--nm-peach); transform: translateY(-1px); }
+.kc-chip-btn:active { box-shadow: var(--nm-in-sm); transform: translateY(0); }
 .kc-chip.is-live {
   background: var(--nm-mint-soft);
   color: var(--nm-mint);
@@ -1420,9 +1434,40 @@ body.settings-body {
 .kc-switch.is-on .kc-switch-knob { transform: translateX(20px); }
 
 .kc-sliders { display: flex; flex-direction: column; gap: 11px; margin-top: 12px; }
+.kc-sliders-tight { gap: 9px; margin-top: 6px; }
 .kc-slider-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 5px; }
 .kc-slider-val { color: var(--nm-peach); font-variant-numeric: tabular-nums; }
-.kc-slider input[type='range'] { width: 100%; accent-color: var(--nm-peach); cursor: pointer; }
+.kc-slider input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--nm-peach-2) 0%,
+    var(--nm-peach) var(--kc-pct, 50%),
+    #e5e9f2 var(--kc-pct, 50%),
+    #e5e9f2 100%
+  );
+  box-shadow: inset 1.5px 1.5px 3px rgba(164, 174, 198, 0.45), inset -1px -1px 2px rgba(255, 255, 255, 0.9);
+  outline: none;
+  cursor: pointer;
+}
+.kc-slider input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid var(--nm-peach);
+  box-shadow: 0 2px 6px rgba(255, 134, 102, 0.34), -1px -1px 3px #ffffff;
+  transition: transform 0.12s ease;
+}
+.kc-slider input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
 
 .kc-btn-row, .kc-sfx-row { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 8px; }
 .kc-btn {

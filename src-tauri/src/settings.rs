@@ -4,6 +4,51 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct AnimSpeeds {
+    pub global: f32,     // 0.4 .. 2.5
+    pub slap_up: f32,    // 0.4 .. 3.0 (base 42ms wind-up)
+    pub slap_down: f32,  // 0.4 .. 3.0 (base 68ms downward smash)
+    pub walk_run: f32,   // 0.4 .. 2.5
+    pub scroll: f32,     // 0.4 .. 2.5
+    pub drag: f32,       // 0.4 .. 2.5
+    pub idle: f32,       // 0.4 .. 2.5
+    pub tricks: f32,     // 0.4 .. 2.5
+    pub reactions: f32,  // 0.4 .. 2.5
+}
+
+impl Default for AnimSpeeds {
+    fn default() -> Self {
+        Self {
+            global: 1.0,
+            slap_up: 1.0,
+            slap_down: 1.0,
+            walk_run: 1.0,
+            scroll: 1.0,
+            drag: 1.0,
+            idle: 1.0,
+            tricks: 1.0,
+            reactions: 1.0,
+        }
+    }
+}
+
+impl AnimSpeeds {
+    pub fn sanitized(mut self) -> Self {
+        self.global = clamp_finite(self.global, 0.4, 2.5, 1.0);
+        self.slap_up = clamp_finite(self.slap_up, 0.4, 3.0, 1.0);
+        self.slap_down = clamp_finite(self.slap_down, 0.4, 3.0, 1.0);
+        self.walk_run = clamp_finite(self.walk_run, 0.4, 2.5, 1.0);
+        self.scroll = clamp_finite(self.scroll, 0.4, 2.5, 1.0);
+        self.drag = clamp_finite(self.drag, 0.4, 2.5, 1.0);
+        self.idle = clamp_finite(self.idle, 0.4, 2.5, 1.0);
+        self.tricks = clamp_finite(self.tricks, 0.4, 2.5, 1.0);
+        self.reactions = clamp_finite(self.reactions, 0.4, 2.5, 1.0);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct CatSettings {
     pub enabled: bool,
     pub hide_os_cursor: bool,       // blanks Windows cursor via SetSystemCursor & restores via SPI_SETCURSORS
@@ -48,6 +93,7 @@ pub struct CatSettings {
     pub auto_start: bool,           // Windows HKCU Run entry
     pub auto_check_updates: bool,   // silently checks GitHub Releases on startup
     pub gpu_mode: String,           // "auto" | "high" | "eco" (WebView2 GPU acceleration profile)
+    pub anim_speeds: AnimSpeeds,    // per-category animation speed multipliers
 }
 
 impl Default for CatSettings {
@@ -96,6 +142,7 @@ impl Default for CatSettings {
             auto_start: false,
             auto_check_updates: true,
             gpu_mode: "auto".to_string(),
+            anim_speeds: AnimSpeeds::default(),
         }
     }
 }
@@ -189,6 +236,7 @@ impl CatSettings {
             self.fx_style = "minimal".to_string();
         }
         self.fx_enabled = self.fx_style != "off";
+        self.anim_speeds = self.anim_speeds.sanitized();
         self
     }
 }
@@ -286,4 +334,42 @@ pub fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn apply_windows_autostart(_enabled: bool) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anim_speeds_defaults_and_sanitization() {
+        let legacy: CatSettings = serde_json::from_str(r#"{"scale":0.8}"#).unwrap();
+        assert_eq!(legacy.anim_speeds.global, 1.0);
+        assert_eq!(legacy.anim_speeds.slap_up, 1.0);
+        assert_eq!(legacy.anim_speeds.slap_down, 1.0);
+
+        let hostile = CatSettings {
+            anim_speeds: AnimSpeeds {
+                global: f32::NAN,
+                slap_up: 99.0,
+                slap_down: -5.0,
+                walk_run: f32::INFINITY,
+                scroll: 0.1,
+                drag: 10.0,
+                idle: 1.5,
+                tricks: 2.0,
+                reactions: 0.4,
+            },
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(hostile.anim_speeds.global, 1.0);
+        assert_eq!(hostile.anim_speeds.slap_up, 3.0);
+        assert_eq!(hostile.anim_speeds.slap_down, 0.4);
+        assert_eq!(hostile.anim_speeds.walk_run, 1.0);
+        assert_eq!(hostile.anim_speeds.scroll, 0.4);
+        assert_eq!(hostile.anim_speeds.drag, 2.5);
+        assert_eq!(hostile.anim_speeds.idle, 1.5);
+        assert_eq!(hostile.anim_speeds.tricks, 2.0);
+        assert_eq!(hostile.anim_speeds.reactions, 0.4);
+    }
 }

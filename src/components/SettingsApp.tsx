@@ -2,12 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatAnimState } from '../scene/catCursorRig';
+import { computeSlapDurations, resolveAnimSpeeds } from '../scene/catProceduralAnimator';
 import { renderAllPet3DThumbnails } from '../scene/pet3DThumbnails';
 import { SPECIES_LIST } from '../scene/speciesCatalog';
 import {
+  DEFAULT_ANIM_SPEEDS,
   DEFAULT_SETTINGS,
   FUR_PALETTES,
   type AccessoryType,
+  type AnimSpeeds,
   type CatSettings,
   type CompanionMode,
   type FeedState,
@@ -120,7 +123,7 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 
 function ToggleRow({
   label,
@@ -181,6 +184,7 @@ function SliderRow({
         max={max}
         step={step}
         value={value}
+        style={{ '--kc-pct': `${Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)).toFixed(1)}%` } as React.CSSProperties}
         onChange={(e) => onChange(parseFloat(e.target.value))}
       />
     </div>
@@ -257,6 +261,12 @@ export const SettingsApp: React.FC = () => {
         console.error('[SettingsApp] update_settings failed:', err);
         flash('Failed to save');
       });
+  };
+
+  const animSpeeds = resolveAnimSpeeds(settings.animSpeeds);
+  const slapTimings = computeSlapDurations(animSpeeds, false);
+  const patchAnimSpeed = (partial: Partial<AnimSpeeds>) => {
+    patch({ animSpeeds: { ...animSpeeds, ...partial } });
   };
 
   const preview = (state: CatAnimState) => {
@@ -543,6 +553,38 @@ export const SettingsApp: React.FC = () => {
                   Pick Up Bowl
                 </button>
               )}
+            </section>
+
+            <section className="kc-card">
+              <div className="kc-card-head">
+                <h2>Animation Speeds</h2>
+                <button
+                  type="button"
+                  className="kc-chip-btn"
+                  onClick={() => {
+                    patch({ animSpeeds: { ...DEFAULT_ANIM_SPEEDS } });
+                    flash('Animation speeds reset');
+                  }}
+                >
+                  Reset
+                </button>
+              </div>
+              <span className="kc-hint">
+                Slap timing: <strong>{Math.round(slapTimings.up * 1000)} ms</strong> up ·{' '}
+                <strong>{Math.round(slapTimings.down * 1000)} ms</strong> down ·{' '}
+                <strong>{Math.round(slapTimings.total * 1000)} ms</strong> total
+              </span>
+              <div className="kc-sliders kc-sliders-tight">
+                <SliderRow label="Master Speed" valueLabel={`${animSpeeds.global.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.global} onChange={(v) => patchAnimSpeed({ global: v })} />
+                <SliderRow label="Slap Wind-Up (Up)" valueLabel={`${Math.round(slapTimings.up * 1000)} ms`} min={0.4} max={3.0} step={0.05} value={animSpeeds.slapUp} onChange={(v) => patchAnimSpeed({ slapUp: v })} />
+                <SliderRow label="Slap Slam (Down)" valueLabel={`${Math.round(slapTimings.down * 1000)} ms`} min={0.4} max={3.0} step={0.05} value={animSpeeds.slapDown} onChange={(v) => patchAnimSpeed({ slapDown: v })} />
+                <SliderRow label="Walk & Run" valueLabel={`${animSpeeds.walkRun.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.walkRun} onChange={(v) => patchAnimSpeed({ walkRun: v })} />
+                <SliderRow label="Scroll (Scratch / Whip)" valueLabel={`${animSpeeds.scroll.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.scroll} onChange={(v) => patchAnimSpeed({ scroll: v })} />
+                <SliderRow label="Drag (Play Bow)" valueLabel={`${animSpeeds.drag.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.drag} onChange={(v) => patchAnimSpeed({ drag: v })} />
+                <SliderRow label="Idle & Sleep" valueLabel={`${animSpeeds.idle.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.idle} onChange={(v) => patchAnimSpeed({ idle: v })} />
+                <SliderRow label="Tricks (Meow, Groom, Knead…)" valueLabel={`${animSpeeds.tricks.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.tricks} onChange={(v) => patchAnimSpeed({ tricks: v })} />
+                <SliderRow label="Reactions (Belly Rub, Dizzy…)" valueLabel={`${animSpeeds.reactions.toFixed(2)}×`} min={0.4} max={2.5} step={0.05} value={animSpeeds.reactions} onChange={(v) => patchAnimSpeed({ reactions: v })} />
+              </div>
             </section>
 
             <section className="kc-card">
