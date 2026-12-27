@@ -1,6 +1,7 @@
 mod audio_meter;
 mod keep_awake;
 mod settings;
+mod uiaccess;
 mod updater;
 mod win_input;
 
@@ -339,6 +340,17 @@ fn set_bowl_placing(app: AppHandle, active: bool) {
 }
 
 #[tauri::command]
+fn get_uiaccess_status() -> uiaccess::UiAccessStatus {
+    uiaccess::status()
+}
+
+#[tauri::command]
+fn run_uiaccess_action(action: String) -> Result<(), String> {
+    win_input::restore_os_cursor();
+    uiaccess::run_action(&action)
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     keep_awake::stop();
     win_input::stop();
@@ -659,6 +671,8 @@ pub fn run() {
             stop_feed_mode,
             get_feed_state,
             set_bowl_placing,
+            get_uiaccess_status,
+            run_uiaccess_action,
             quit_app,
         ])
         .build(tauri::generate_context!())

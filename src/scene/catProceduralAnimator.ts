@@ -59,12 +59,6 @@ function clamp(v: number, lo: number, hi: number) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function easeOutBack(t: number): number {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-}
-
 /**
  * High-speed cartoon procedural 3D skeletal animator:
  * - Fast snappy timings (Walk 0.72s, Run 0.44s airborne gallop, Left/Right paw 0.34s slam, Both paws 0.46s)
@@ -359,177 +353,69 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.04);
         dampRate = 14;
       } else if (state === 'left_paw' || state === 'right_paw') {
-        // SUPER FAST HEAVY ANIME DOWNWARD SLAM! (0.26s total: lightning wind-up -> smear-frame snap -> hitstop squash -> elastic rebound)
+        // Clean, crisp PAW-ONLY strike (head, hips & torso stay calm and steady!)
         const isL = state === 'left_paw';
         const sgn = isL ? -1 : 1;
         const side = isL ? 'L' : 'R';
-        const other = isL ? 'R' : 'L';
-        const u = clamp(stateTime / 0.26, 0, 1);
+        const u = clamp(stateTime / 0.28, 0, 1);
+        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1); // +1 = UP, -1 = DOWN
+        const reachExt = 1 + 0.16 * clamp(input.aimReach ?? 0.8, 0.3, 1.1);
+        const targetAngle = -1.32 - aimP * 0.42;
 
-        // Dynamic cursor-directed slap pitch/reach! (+1 = click ABOVE cat -> punch high up!)
-        const aimP = clamp(input.aimPitch ?? -0.2, -1, 1);
-        const aimR = clamp(input.aimReach ?? 0.95, 0.45, 1.35);
-        const upBias = -aimP * 0.72; // negative FL_Up X-rotation lifts paw higher!
-        const reachScale = 1 + 0.34 * aimR;
-
-        if (u < 0.24) {
-          // Lightning overhead wind-up beside the ears!
-          const k = u / 0.24;
-          const ek = easeOutBack(Math.min(1, k * 1.15));
-          dampRate = 42;
-          hipsOffset.y = 0.14 * ek;
-          shadowLift = 0.14 * ek;
-          targetSquash = 1 + 0.18 * Math.min(1, k * 1.35);
-          setT('Hips', -0.22 * ek);
-          setT('Spine_01', -0.08 * ek);
-          setT('Spine_02', -0.06 * ek, -sgn * 0.18 * ek, 0);
-          setT('Head', (0.14 - aimP * 0.28) * ek, sgn * 0.12 * ek, sgn * 0.09 * ek);
-          setT(`FL_Up_${side}`, (-2.95 + aimP * 0.25) * ek, 0, sgn * 0.40 * ek, undefined, 1 + 0.62 * Math.min(1, k * 1.4));
-          setT(`FL_Low_${side}`, -0.10 * ek);
-          setT(`FL_Up_${other}`, 0.28 * ek);
-          setT('Ear_L', -0.18 * ek);
-          setT('Ear_R', -0.18 * ek);
-          setTailWave(0.22 * ek, 4.4, 0.18, elapsed, 0, 0.4);
-          setEyes(1.18);
-        } else if (u < 0.42) {
-          // BLISTERING 45ms STRIKE dynamically aimed toward cursor height & direction!
-          const k = (u - 0.24) / 0.18;
-          const sm = Math.min(1, k * 2.2);
-          const snap = sm * sm * sm;
-          const endAngle = -1.36 + upBias;
-          dampRate = 62;
-          hipsOffset.y = 0.14 * (1 - snap) + (-0.08 + Math.max(0, aimP) * 0.14) * snap;
-          shadowLift = Math.max(0, 0.12 * (1 - snap) + Math.max(0, aimP) * 0.10 * snap);
-          targetSquash = 1.18 + (-0.46 + Math.max(0, aimP) * 0.28) * snap;
-          setT('Hips', -0.22 + (0.44 - Math.max(0, aimP) * 0.40) * snap);
-          setT('Spine_01', -0.08 + (0.22 - aimP * 0.18) * snap);
-          setT('Spine_02', -0.06 + (0.22 - aimP * 0.20) * snap, sgn * 0.16 * snap, 0);
-          setT('Head', 0.14 + (-0.04 - aimP * 0.36) * snap, -sgn * 0.08 * snap, 0);
-          setT(`FL_Up_${side}`, -2.95 + (2.95 + endAngle) * snap, 0, sgn * (0.40 - 0.34 * snap), undefined, 1.62 - (0.62 - (reachScale - 1)) * snap);
-          setT(`FL_Low_${side}`, -0.10 + 0.28 * snap);
-          setT(`FL_Up_${other}`, 0.28 * snap);
-          setT(`BL_Up_${side}`, 0.20 * snap);
-          setT(`BL_Up_${other}`, 0.20 * snap);
-          setTailWave(0.36 * snap, 4.2, 0.12, elapsed, 0, 0.3);
-          setEyes(0.24);
-          eyeMood = 'happy';
-          if (k > 0.22) impactFx = isL ? 'left' : 'right';
-        } else if (u < 0.60) {
-          // Crisp weighty impact hold at dynamic cursor height!
-          const endAngle = -1.36 + upBias;
+        if (u < 0.28) {
+          // Quick clean paw wind-up
+          const k = Math.sin((u / 0.28) * Math.PI * 0.5);
           dampRate = 32;
-          hipsOffset.y = -0.085 + Math.max(0, aimP) * 0.14;
-          targetSquash = 0.74 + Math.max(0, aimP) * 0.24;
-          setT('Hips', 0.22 - Math.max(0, aimP) * 0.38);
-          setT('Spine_01', 0.14 - aimP * 0.18);
-          setT('Spine_02', 0.16 - aimP * 0.20, sgn * 0.14, 0);
-          setT('Head', 0.10 - aimP * 0.36, -sgn * 0.06, 0);
-          setT(`FL_Up_${side}`, endAngle, 0, sgn * 0.06, undefined, reachScale);
-          setT(`FL_Low_${side}`, 0.18);
-          setT(`FL_Up_${other}`, 0.28);
-          setT(`BL_Up_${side}`, 0.20);
-          setT(`BL_Up_${other}`, 0.20);
-          setTailWave(0.36, 3.4, 0.10, elapsed, 0, 0.3);
-          setEyes(0.24);
-          eyeMood = 'happy';
-          impactFx = isL ? 'left' : 'right';
-        } else {
-          // Snappy elastic bounce back to standing
-          const k = (u - 0.60) / 0.40;
-          const rem = Math.pow(1 - k, 2.2);
-          const wob = Math.sin(k * Math.PI * 2.5) * rem * 0.08;
-          dampRate = 24;
-          hipsOffset.y = -0.085 * rem + wob * 0.12;
-          targetSquash = 1 - 0.26 * rem + wob;
-          setT('Hips', 0.22 * rem);
-          setT('Spine_01', 0.14 * rem);
-          setT('Spine_02', 0.16 * rem, sgn * 0.14 * rem, 0);
-          setT('Head', 0.10 * rem, -sgn * 0.06 * rem, 0);
-          setT(`FL_Up_${side}`, -1.36 * rem, 0, sgn * 0.06 * rem, undefined, 1 + 0.42 * rem);
-          setT(`FL_Low_${side}`, 0.18 * rem);
-          setT(`FL_Up_${other}`, 0.28 * rem);
-          setTailWave(0.36 * rem, 2.6, 0.14, elapsed, 0, 0.7);
-          setEyes(0.32 + 0.68 * k);
-        }
-      } else if (state === 'both_paws') {
-        // SUPER FAST HEAVY DOUBLE-PAW GROUND SLAM! (0.32s total!)
-        const u = clamp(stateTime / 0.32, 0, 1);
-        // Dynamic cursor-directed double slam! (+1 = ABOVE -> punch upward, -1 = BELOW -> ground slam!)
-        const aimP = clamp(input.aimPitch ?? -0.2, -1, 1);
-        const aimR = clamp(input.aimReach ?? 0.95, 0.45, 1.35);
-        const endAngle = -1.36 - aimP * 0.68;
-        const reachExt = 1 + 0.34 * aimR;
-        if (u < 0.26) {
-          const k = u / 0.26;
-          const ek = easeOutBack(Math.min(1, k * 1.18));
-          const ext = 1 + 0.56 * Math.min(1, k * 1.35);
-          dampRate = 40;
-          hipsOffset.y = 0.20 * ek;
-          shadowLift = 0.20 * ek;
-          targetSquash = 1 + 0.20 * Math.min(1, k * 1.35);
-          setT('Hips', -0.32 * ek);
-          setT('Spine_01', -0.10 * ek);
-          setT('Head', (0.18 - aimP * 0.28) * ek);
-          setT('FL_Up_L', (-2.90 + aimP * 0.22) * ek, 0, -0.38 * ek, undefined, ext);
-          setT('FL_Low_L', -0.10 * ek);
-          setT('FL_Up_R', (-2.90 + aimP * 0.22) * ek, 0, 0.38 * ek, undefined, ext);
-          setT('FL_Low_R', -0.10 * ek);
-          setT('BL_Up_L', 0.34 * ek);
-          setT('BL_Up_R', 0.34 * ek);
-          setTailWave(-0.30 * ek, 4.0, 0.16, elapsed, 0, 0.5);
-          setEyes(1.20);
-        } else if (u < 0.44) {
-          const k = (u - 0.26) / 0.18;
-          const s = Math.min(1, k * 2.3);
-          const snap = s * s * s;
-          const ext = 1.56 - (0.56 - (reachExt - 1)) * snap;
-          dampRate = 62;
-          hipsOffset.y = 0.20 * (1 - snap) + (-0.095 + Math.max(0, aimP) * 0.15) * snap;
-          shadowLift = Math.max(0, 0.16 * (1 - snap) + Math.max(0, aimP) * 0.10 * snap);
-          targetSquash = 1.20 + (-0.48 + Math.max(0, aimP) * 0.26) * snap;
-          setT('Hips', -0.32 + (0.58 - Math.max(0, aimP) * 0.42) * snap);
-          setT('Spine_01', -0.10 + (0.24 - aimP * 0.18) * snap);
-          setT('Spine_02', (0.18 - aimP * 0.20) * snap);
-          setT('Head', 0.18 + (-0.08 - aimP * 0.34) * snap);
-          setT('FL_Up_L', -2.90 + (2.90 + endAngle) * snap, 0, -0.38 + 0.28 * snap, undefined, ext);
-          setT('FL_Low_L', -0.10 + 0.28 * snap);
-          setT('FL_Up_R', -2.90 + (2.90 + endAngle) * snap, 0, 0.38 - 0.28 * snap, undefined, ext);
-          setT('FL_Low_R', -0.10 + 0.28 * snap);
-          setTailWave(0.38 * snap, 4.0, 0.14, elapsed, 0, 0.4);
-          setEyes(0.24);
-          eyeMood = 'happy';
-          if (k > 0.2) impactFx = 'both';
+          setT(`FL_Up_${side}`, (-2.35 + aimP * 0.20) * k, 0, sgn * 0.22 * k, undefined, 1 + 0.18 * k);
+          setT(`FL_Low_${side}`, -0.18 * k);
         } else if (u < 0.62) {
-          dampRate = 32;
-          hipsOffset.y = -0.095 + Math.max(0, aimP) * 0.15;
-          targetSquash = 0.72 + Math.max(0, aimP) * 0.24;
-          setT('Hips', 0.26 - Math.max(0, aimP) * 0.40);
-          setT('Spine_01', 0.14 - aimP * 0.18);
-          setT('Spine_02', 0.18 - aimP * 0.20);
-          setT('FL_Up_L', endAngle, 0, -0.10, undefined, reachExt);
-          setT('FL_Low_L', 0.18);
-          setT('FL_Up_R', endAngle, 0, 0.10, undefined, reachExt);
-          setT('FL_Low_R', 0.18);
-          setTailWave(0.38, 3.4, 0.12, elapsed, 0, 0.4);
-          setEyes(0.24);
-          eyeMood = 'happy';
-          impactFx = 'both';
+          // Crisp single-paw tap toward cursor direction (head stays STILL!)
+          const k = Math.min(1, (u - 0.28) / 0.14);
+          const snap = k * k;
+          dampRate = 48;
+          setT(`FL_Up_${side}`, -2.35 + (2.35 + targetAngle) * snap, 0, sgn * 0.06 * snap, undefined, reachExt);
+          setT(`FL_Low_${side}`, 0.12 * snap);
+          if (k > 0.25) impactFx = isL ? 'left' : 'right';
         } else {
-          const k = (u - 0.62) / 0.38;
-          const rem = Math.pow(1 - k, 2.2);
-          const wob = Math.sin(k * Math.PI * 2.5) * rem * 0.08;
-          const ext = 1 + 0.38 * rem;
-          dampRate = 24;
-          hipsOffset.y = -0.095 * rem + wob * 0.12;
-          targetSquash = 1 - 0.28 * rem + wob;
-          setT('Hips', 0.26 * rem);
-          setT('Spine_01', 0.14 * rem);
-          setT('Spine_02', 0.18 * rem);
-          setT('FL_Up_L', -1.36 * rem, 0, -0.10 * rem, undefined, ext);
-          setT('FL_Up_R', -1.36 * rem, 0, 0.10 * rem, undefined, ext);
-          setTailWave(0.38 * rem, 2.6, 0.14, elapsed, 0, 0.7);
-          setEyes(0.32 + 0.68 * k);
+          // Smooth elastic return
+          const rem = Math.pow(1 - (u - 0.62) / 0.38, 2);
+          dampRate = 22;
+          setT(`FL_Up_${side}`, targetAngle * rem, 0, sgn * 0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
+          setT(`FL_Low_${side}`, 0.12 * rem);
         }
+        setEyes(1.0);
+      } else if (state === 'both_paws') {
+        // Clean, crisp DOUBLE-PAW tap (head, hips & torso stay calm and steady!)
+        const u = clamp(stateTime / 0.32, 0, 1);
+        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1);
+        const reachExt = 1 + 0.16 * clamp(input.aimReach ?? 0.8, 0.3, 1.1);
+        const targetAngle = -1.32 - aimP * 0.42;
+
+        if (u < 0.28) {
+          const k = Math.sin((u / 0.28) * Math.PI * 0.5);
+          dampRate = 32;
+          setT('FL_Up_L', (-2.30 + aimP * 0.20) * k, 0, -0.20 * k, undefined, 1 + 0.16 * k);
+          setT('FL_Low_L', -0.16 * k);
+          setT('FL_Up_R', (-2.30 + aimP * 0.20) * k, 0, 0.20 * k, undefined, 1 + 0.16 * k);
+          setT('FL_Low_R', -0.16 * k);
+        } else if (u < 0.64) {
+          const k = Math.min(1, (u - 0.28) / 0.14);
+          const snap = k * k;
+          dampRate = 48;
+          setT('FL_Up_L', -2.30 + (2.30 + targetAngle) * snap, 0, -0.06 * snap, undefined, reachExt);
+          setT('FL_Low_L', 0.12 * snap);
+          setT('FL_Up_R', -2.30 + (2.30 + targetAngle) * snap, 0, 0.06 * snap, undefined, reachExt);
+          setT('FL_Low_R', 0.12 * snap);
+          if (k > 0.25) impactFx = 'both';
+        } else {
+          const rem = Math.pow(1 - (u - 0.64) / 0.36, 2);
+          dampRate = 22;
+          setT('FL_Up_L', targetAngle * rem, 0, -0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
+          setT('FL_Low_L', 0.12 * rem);
+          setT('FL_Up_R', targetAngle * rem, 0, 0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
+          setT('FL_Low_R', 0.12 * rem);
+        }
+        setEyes(1.0);
       } else if (state === 'scroll_scratch') {
         // Cute clean 3/4 side downward paw swipe (readable 2D silhouette, zero awkward front foreshortening!)
         const u = clamp(stateTime / 0.44, 0, 1);
@@ -580,29 +466,27 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.08);
         if (u > 0.15 && u < 0.85) impactFx = 'whip';
       } else if (state === 'drag_grab') {
-        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1);
-        // Play-bow drag pose dynamically leaning toward dragged cursor height!
-        const tug = Math.sin(elapsed * 8.5) * 0.045;
-        const tailWag = Math.sin(elapsed * 7.2) * 0.24;
+        // Clean steady play-bow drag pose — rotates smoothly in FULL 360° along cursor direction!
+        const tug = Math.sin(elapsed * 7.5) * 0.032;
+        const tailWag = Math.sin(elapsed * 6.5) * 0.22;
         dampRate = 14;
-        hipsOffset.y = 0.045 + Math.max(0, aimP) * 0.06 + tug * 0.35;
-        targetSquash = 0.94 - Math.min(0.08, speed * 0.00012);
-        setT('Hips', 0.30 - aimP * 0.26 + tug * 0.6);
-        setT('Spine_01', 0.20 - aimP * 0.14);
-        setT('Spine_02', -0.08 - aimP * 0.16);
-        setT('Head', -0.34 - aimP * 0.34 + tug * 0.6, 0, Math.max(-0.16, Math.min(0.16, -velX * 0.0003)));
-        setT('Ear_L', -0.18, 0, -0.07);
-        setT('Ear_R', -0.18, 0, 0.07);
-        // Both front paws stretched long reaching straight toward cursor height!
-        setT('FL_Up_L', -1.48 - aimP * 0.56 + tug, 0, -0.08, undefined, 1.28);
-        setT('FL_Low_L', 0.16);
-        setT('FL_Up_R', -1.48 - aimP * 0.56 - tug, 0, 0.08, undefined, 1.28);
-        setT('FL_Low_R', 0.16);
-        // Hind legs braced straight back/up for adorable play-bow silhouette!
-        setT('BL_Up_L', 0.14 + tug * 0.4);
-        setT('BL_Up_R', 0.14 - tug * 0.4);
-        setTailWave(0.16, 3.4, 0.20, elapsed, tailWag * 0.55, 1.0);
-        setEyes(1.08);
+        hipsOffset.y = 0.03 + tug * 0.25;
+        targetSquash = 0.96;
+        setT('Hips', 0.24);
+        setT('Spine_01', 0.14);
+        setT('Spine_02', -0.06);
+        setT('Head', -0.22);
+        setT('Ear_L', -0.10, 0, -0.05);
+        setT('Ear_R', -0.10, 0, 0.05);
+        // Front paws extended smoothly forward gripping the drag vector!
+        setT('FL_Up_L', -1.36 + tug, 0, -0.08, undefined, 1.18);
+        setT('FL_Low_L', 0.14);
+        setT('FL_Up_R', -1.36 - tug, 0, 0.08, undefined, 1.18);
+        setT('FL_Low_R', 0.14);
+        setT('BL_Up_L', 0.12);
+        setT('BL_Up_R', 0.12);
+        setTailWave(0.14, 3.0, 0.18, elapsed, tailWag * 0.5, 0.9);
+        setEyes(1.06);
       } else if (state === 'loading') {
         // Exact reference "Load" pose: neat upright sit + curious head circle + forehead spinner!
         const s = Math.sin(elapsed * 2.2);

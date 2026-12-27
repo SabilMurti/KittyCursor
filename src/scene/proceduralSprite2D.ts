@@ -312,43 +312,35 @@ function renderRig25D(ctx: CanvasRenderingContext2D, spec: SpeciesSpec, look: Re
       : 0.22 + aimP * 0.24 * aimR;  // Cursor BELOW pet -> slam steep DOWNWARD!
     const strikeZ = bl * (0.85 + 0.68 * aimR * (1 - Math.abs(aimP) * 0.32));
 
-    chest.y += raise * (0.06 + Math.max(0, aimP) * 0.06) + slam * (aimP * 0.08 - 0.02);
-    head.y += raise * 0.05 + slam * (aimP * 0.09);
-    headPitch = -aimP * 0.42 * (raise * 0.4 + slam * 0.9);
-    rootPitch = -aimP * 0.20 * slam;
-    squashY = 1 + raise * 0.10 + slam * (aimP > 0.2 ? 0.08 : -0.14);
-    showPads = raise > 0.22 || (aimP > 0.15 && slam > 0.25);
-
-    const windY = aimP > 0.2 ? 0.12 : 0.62;
+    // Keep torso, hips & head steady — ONLY the active paw(s) move!
+    const windY = aimP > 0.2 ? 0.14 : 0.56;
     if (useL) {
       flPaw.y = 0.03 + raise * windY + slam * (strikeY - 0.03);
-      flPaw.z = bl * 0.74 + raise * 0.18 + slam * (strikeZ - bl * 0.74);
-      flPaw.x -= raise * 0.14 + slam * 0.04;
+      flPaw.z = bl * 0.74 + raise * 0.14 + slam * (strikeZ - bl * 0.74);
+      flPaw.x -= raise * 0.08 + slam * 0.04;
     }
     if (useR) {
       frPaw.y = 0.03 + raise * windY + slam * (strikeY - 0.03);
-      frPaw.z = bl * 0.74 + raise * 0.18 + slam * (strikeZ - bl * 0.74);
-      frPaw.x += raise * 0.14 + slam * 0.04;
+      frPaw.z = bl * 0.74 + raise * 0.14 + slam * (strikeZ - bl * 0.74);
+      frPaw.x += raise * 0.08 + slam * 0.04;
     }
-    headTilt = state === 'left_paw' ? -0.14 * (raise + slam * 0.5) : state === 'right_paw' ? 0.14 * (raise + slam * 0.5) : 0;
+    showPads = raise > 0.22 || (aimP > 0.15 && slam > 0.25);
     if (spec.id === 'frog' && slam > 0.2) tongueOut = true;
     if (spec.id === 'duck' && slam > 0.2) mouthOpen = true;
   } else if (state === 'drag_grab') {
-    const aimP = Math.max(-1, Math.min(1, p.aimPitch ?? -0.2));
-    // Classic adorable play-bow drag pose leaning dynamically toward dragged cursor!
-    chest.y = 0.22 + Math.max(0, aimP) * 0.14;
-    hips.y = 0.34 - Math.max(0, aimP) * 0.10;
-    head.y = 0.46 + aimP * 0.12;
-    head.z += 0.06;
-    headPitch = -aimP * 0.32;
-    flPaw.z = bl * 1.55;
-    frPaw.z = bl * 1.55;
-    flPaw.y = 0.05 + Math.max(0, aimP) * 0.42;
-    frPaw.y = 0.05 + Math.max(0, aimP) * 0.42;
-    blPaw.z = -bl * 1.05;
-    brPaw.z = -bl * 1.05;
-    tailLift = 0.95;
-    tailSwing = Math.sin(elapsed * 14) * 0.35;
+    // Clean steady play-bow drag pose — rotates smoothly in full 360° along cursor drag direction!
+    chest.y = 0.24;
+    hips.y = 0.34;
+    head.y = 0.48;
+    head.z += 0.05;
+    flPaw.z = bl * 1.50;
+    frPaw.z = bl * 1.50;
+    flPaw.y = 0.05;
+    frPaw.y = 0.05;
+    blPaw.z = -bl * 1.0;
+    brPaw.z = -bl * 1.0;
+    tailLift = 0.90;
+    tailSwing = Math.sin(elapsed * 10) * 0.28;
   } else if (state === 'scroll_scratch') {
     const s = Math.sin(elapsed * 26);
     chest.y = 0.36;

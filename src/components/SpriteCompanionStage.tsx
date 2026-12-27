@@ -354,7 +354,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
           lastDownX = x;
           lastDownY = y;
           lastMoveAt = now;
-          updateAimToward(x, y, true);
+          updateAimToward(x, y, false);
           // Rapid 5-click happy meow easter egg (inspired by cat-cursor-win!)
           rapidClicks.push(now);
           rapidClicks = rapidClicks.filter((t) => now - t < 1600);
@@ -379,14 +379,14 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         }
         if (events & EVT_RIGHT_DOWN) {
           lastMoveAt = now;
-          updateAimToward(x, y, true);
+          updateAimToward(x, y, false);
           catSfx.pawSlap(true);
           triggerAction('right_paw', 310);
           spawnTick(x, y, 'right');
         }
         if ((events & EVT_MIDDLE_DOWN) || (events & EVT_DBLCLICK)) {
           lastMoveAt = now;
-          updateAimToward(x, y, true);
+          updateAimToward(x, y, false);
           catSfx.bothSlap();
           triggerAction('both_paws', 440);
           spawnTick(x, y, 'both');
@@ -547,8 +547,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         const rawGoalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 22 * sc - dirY * offset * 0.4;
         const goalX = Math.max(padX, Math.min(viewW - padX, rawGoalX));
         const goalY = Math.max(padTop, Math.min(viewH - padBottom, rawGoalY));
-        const isSlapAnim = overrideState === 'left_paw' || overrideState === 'right_paw' || overrideState === 'both_paws';
-        const rate = isSlapAnim ? 2.4 : isPerching || isEatingGoal ? 4.2 : 11.2 * settings.speed;
+        const rate = isPerching || isEatingGoal ? 4.2 : 11.2 * settings.speed;
         const k = 1 - Math.exp(-dt * rate);
         const nx = Math.max(padX, Math.min(viewW - padX, posX + (goalX - posX) * k));
         const ny = Math.max(padTop, Math.min(viewH - padBottom, posY + (goalY - posY) * k));
@@ -557,16 +556,9 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         posX = nx;
         posY = ny;
 
-        // Keep aim vector fresh during live drag/scratch; slap freezes target at click instant!
-        if (isLeftHeld && dragDist > 14) {
-          updateAimToward(targetX, targetY, true);
-        }
-
-        // Smooth facing yaw (snappier instant pivot during dynamic cursor-directed slap!)
-        const isStriking = curState === 'left_paw' || curState === 'right_paw' || curState === 'both_paws';
-        const yawRate = isStriking ? 28.0 : 12.5 * settings.speed;
+        // Smooth full 360° facing yaw (follows movement & drag direction cleanly; calm head on click!)
         const yawDiff = Math.atan2(Math.sin(targetYaw - facingYaw), Math.cos(targetYaw - facingYaw));
-        facingYaw += yawDiff * (1 - Math.exp(-dt * yawRate));
+        facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
 
         // Update decay channels
         petScore = Math.max(0, petScore - dt * 0.9);

@@ -30,6 +30,7 @@ import {
   type RendererMode,
   type ShellCursorMode,
   type ToyMode,
+  type UiAccessStatus,
   type UpdateInfo,
 } from '../types';
 
@@ -139,6 +140,8 @@ export const SettingsApp: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [uiAccess, setUiAccess] = useState<UiAccessStatus | null>(null);
+  const [uiAccessBusy, setUiAccessBusy] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const meowFileRef = useRef<HTMLInputElement>(null);
   const purrFileRef = useRef<HTMLInputElement>(null);
@@ -150,6 +153,14 @@ export const SettingsApp: React.FC = () => {
         console.error('[SettingsApp] get_settings failed:', err);
         setNotice('Failed to load settings');
       });
+
+    const refreshUiAccess = () => {
+      invoke<UiAccessStatus>('get_uiaccess_status')
+        .then(setUiAccess)
+        .catch(() => {});
+    };
+    refreshUiAccess();
+    window.addEventListener('focus', refreshUiAccess);
 
     const unsubs = [
       listen<CatSettings>('settings-changed', (ev) => {
@@ -175,6 +186,7 @@ export const SettingsApp: React.FC = () => {
       }),
     ];
     return () => {
+      window.removeEventListener('focus', refreshUiAccess);
       unsubs.forEach((p) => p.then((u) => u()));
     };
   }, []);
@@ -488,6 +500,71 @@ export const SettingsApp: React.FC = () => {
                 checked={settings.showBones}
                 onChange={() => patch({ showBones: !settings.showBones })}
               />
+              <div className="win-field-block">
+                <div className="win-field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Float Over Taskbar &amp; Admin Apps (UIAccess)</span>
+                  {uiAccess && (
+                    <span className="win-hint" style={{ fontWeight: 600 }}>
+                      {uiAccess.runningFromUiAccess
+                        ? 'Active (UIAccess)'
+                        : uiAccess.installed
+                          ? 'Installed'
+                          : uiAccess.sdkReady
+                            ? 'Not installed'
+                            : 'Windows SDK missing'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="win-btn"
+                    disabled={uiAccessBusy || (uiAccess !== null && !uiAccess.sdkReady)}
+                    onClick={async () => {
+                      setUiAccessBusy(true);
+                      try {
+                        await invoke('run_uiaccess_action', { action: 'install' });
+                        flash('Approve UAC prompt to install UIAccess');
+                        window.setTimeout(() => {
+                          invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
+                        }, 3500);
+                      } catch (err) {
+                        flash(String(err));
+                      } finally {
+                        setUiAccessBusy(false);
+                      }
+                    }}
+                  >
+                    {uiAccess?.installed ? 'Update UIAccess (UAC)' : 'Enable UIAccess (UAC)'}
+                  </button>
+                  {uiAccess?.installed && (
+                    <button
+                      type="button"
+                      className="win-btn"
+                      disabled={uiAccessBusy}
+                      onClick={async () => {
+                        setUiAccessBusy(true);
+                        try {
+                          await invoke('run_uiaccess_action', { action: 'uninstall' });
+                          flash('Approve UAC prompt to uninstall UIAccess');
+                          window.setTimeout(() => {
+                            invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
+                          }, 3000);
+                        } catch (err) {
+                          flash(String(err));
+                        } finally {
+                          setUiAccessBusy(false);
+                        }
+                      }}
+                    >
+                      Uninstall
+                    </button>
+                  )}
+                </div>
+                <span className="win-hint">
+                  Self-signs &amp; installs to Program Files\KittyCursor via UAC so the pet floats above Task Manager &amp; Admin apps.
+                </span>
+              </div>
             </div>
           </section>
 
@@ -990,7 +1067,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.5.0 · MIT</span>
+              <span className="win-ver-badge">v1.5.1 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>

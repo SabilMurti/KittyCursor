@@ -22,7 +22,10 @@
 param(
   [switch]$Install,
   [switch]$Uninstall,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$LaunchAfter,
+  [string]$SourceExe = '',
+  [string]$Manifest = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,9 +35,9 @@ $InstallDir  = Join-Path $env:ProgramFiles 'KittyCursor'
 $TargetExe   = Join-Path $InstallDir 'kitty-cursor.exe'
 $ShortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\KittyCursor (UIAccess).lnk'
 
-$RepoRoot    = Split-Path -Parent $PSScriptRoot
-$SourceExe   = Join-Path $RepoRoot 'src-tauri\target\release\kitty-cursor.exe'
-$Manifest    = Join-Path $RepoRoot 'src-tauri\app-uiaccess.manifest'
+$RepoRoot    = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '' }
+if (-not $SourceExe -and $RepoRoot) { $SourceExe = Join-Path $RepoRoot 'src-tauri\target\release\kitty-cursor.exe' }
+if (-not $Manifest -and $RepoRoot)  { $Manifest  = Join-Path $RepoRoot 'src-tauri\app-uiaccess.manifest' }
 
 function Find-SdkTool([string]$Name) {
   $found = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter $Name -ErrorAction SilentlyContinue |
@@ -145,6 +148,10 @@ try {
   Write-Host "Installed signed UIAccess build to: $TargetExe"
   Write-Host "Start Menu shortcut created at    : $ShortcutPath"
   Write-Host "Cert thumbprint                   : $($cert.Thumbprint)"
+  if ($LaunchAfter) {
+    Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir
+    Start-Sleep -Seconds 2
+  }
 }
 finally {
   if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }

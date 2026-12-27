@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.5.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.5.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -133,6 +133,10 @@ npx tauri build
 │   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
+
+## v1.5.1 Highlights
+- **One-Click UIAccess Button in Settings (`src-tauri/src/uiaccess.rs`):** Added **`Enable UIAccess (UAC)`**, **`Update UIAccess (UAC)`**, and **`Uninstall`** buttons right inside **Cursor & System** settings with live status (`Not installed` / `Installed` / `Active (UIAccess)` / `Windows SDK missing`). Embeds `setup-uiaccess.ps1` and `app-uiaccess.manifest` directly inside the binary and triggers standard Windows UAC (`ShellExecuteW` `"runas"`) — zero manual PowerShell needed!
+- **Calm Paw-Only Slaps & Smooth 360° Drag (`catProceduralAnimator.ts`, `proceduralSprite2D.ts`):** Clicking moves **only the matching left/right paw** cleanly (head, hips & torso stay calm and steady — zero rubbery jumping/twisting), and dragging rotates smoothly in **full 360°** following cursor motion direction.
 
 ## v1.5.0 Highlights
 - **ALL 12 Animals in True 3D (`src/scene/pet3DBuilder.ts`):** Built a zero-bloat parametric cel-shaded 3D rig (~4 kB gzip, 0 KB extra `.glb` files, instant 0ms switching) for **Fox**, **Bunny**, **Puppy**, **Bear**, **Shiba** (curled donut tail!), **Red Panda** (ringed tail & white eye mask!), **Hamster** (puffy cheek pouches!), **Duck** (wings, orange bill & webbed feet!), **Frog** (crowning 3D eyes!), **Penguin** (flippers & tuxedo!), and **Capybara** (signature orange yuzu + leaf on head!) alongside the Blender-sculpted **3D Cat**.
