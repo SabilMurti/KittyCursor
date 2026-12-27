@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatAnimState } from '../scene/catCursorRig';
 import { computeSlapDurations, resolveAnimSpeeds } from '../scene/catProceduralAnimator';
-import { renderAllPet3DThumbnails } from '../scene/pet3DThumbnails';
+import { Pet3DGridLive } from './Pet3DGridLive';
 import { SPECIES_LIST } from '../scene/speciesCatalog';
 import {
   DEFAULT_ANIM_SPEEDS,
@@ -19,9 +19,10 @@ import {
   type FxStyle,
   type GpuMode,
   type OutlineStyle,
+  type RestPosition,
   type ShellCursorMode,
-  type SpeciesId,
   type ToyMode,
+  type TypingMode,
   type UpdateInfo,
 } from '../types';
 
@@ -104,6 +105,19 @@ const GPU_MODE_OPTIONS: Array<{ id: GpuMode; label: string }> = [
   { id: 'eco', label: 'Eco' },
 ];
 
+const TYPING_MODE_OPTIONS: Array<{ id: TypingMode; label: string }> = [
+  { id: 'any_key', label: 'Any Key' },
+  { id: 'text_input', label: 'Text Input Only' },
+];
+
+const REST_POSITION_OPTIONS: Array<{ id: RestPosition; label: string }> = [
+  { id: 'cursor', label: 'Here' },
+  { id: 'bottom_right', label: 'Bottom R' },
+  { id: 'bottom_left', label: 'Bottom L' },
+  { id: 'top_right', label: 'Top R' },
+  { id: 'top_left', label: 'Top L' },
+];
+
 const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'left_paw', label: 'Slap L' },
   { state: 'right_paw', label: 'Slap R' },
@@ -125,7 +139,7 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 
 function ToggleRow({
   label,
@@ -196,7 +210,7 @@ function SliderRow({
 export const SettingsApp: React.FC = () => {
   const [settings, setSettings] = useState<CatSettings>(DEFAULT_SETTINGS);
   const [tab, setTab] = useState<TabId>('pets');
-  const [thumbs, setThumbs] = useState<Partial<Record<SpeciesId, string>>>({});
+  const [headerIcon, setHeaderIcon] = useState<string | null>(null);
   const [feedState, setFeedState] = useState<FeedState>({ active: false, durationMins: 0, endsAtMs: 0, remainingSecs: 0 });
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -216,10 +230,6 @@ export const SettingsApp: React.FC = () => {
   useEffect(() => {
     invoke<CatSettings>('get_settings').then(setSettings).catch(() => flash('Could not load settings'));
     invoke<FeedState>('get_feed_state').then(setFeedState).catch(() => {});
-
-    renderAllPet3DThumbnails(DEFAULT_SETTINGS, (partial) => setThumbs((prev) => ({ ...prev, ...partial })))
-      .then(setThumbs)
-      .catch((err) => console.error('[SettingsApp] thumbnail render failed:', err));
 
     const unsubs = [
       listen<CatSettings>('settings-changed', (ev) => setSettings(ev.payload)),
@@ -310,8 +320,8 @@ export const SettingsApp: React.FC = () => {
       <header className="kc-header">
         <div className="kc-brand">
           <div className="kc-brand-icon">
-            {thumbs[settings.species] ? (
-              <img src={thumbs[settings.species]} alt="" />
+            {headerIcon ? (
+              <img src={headerIcon} alt="" />
             ) : (
               <span />
             )}
@@ -352,25 +362,11 @@ export const SettingsApp: React.FC = () => {
                 <h2>Choose Your 3D Pet</h2>
                 <span className="kc-chip">{SPECIES_LIST.find((s) => s.id === settings.species)?.label}</span>
               </div>
-              <div className="kc-pet-grid">
-                {SPECIES_LIST.map((sp) => (
-                  <button
-                    key={sp.id}
-                    type="button"
-                    title={sp.label}
-                    aria-label={sp.label}
-                    className={`kc-pet-card ${settings.species === sp.id ? 'is-active' : ''}`}
-                    onClick={() => patch({ species: sp.id })}
-                  >
-                    {thumbs[sp.id] ? (
-                      <img src={thumbs[sp.id]} alt={sp.label} draggable={false} />
-                    ) : (
-                      <span className="kc-pet-fallback" style={{ background: sp.body }} />
-                    )}
-                    <span className="kc-pet-tip">{sp.label}</span>
-                  </button>
-                ))}
-              </div>
+              <Pet3DGridLive
+                settings={settings}
+                onSelect={(species) => patch({ species })}
+                onActiveSnapshot={setHeaderIcon}
+              />
             </section>
 
             {settings.species === 'cat' && (
@@ -606,8 +602,66 @@ export const SettingsApp: React.FC = () => {
                 <SliderRow label="Pet Sensitivity" valueLabel={`${settings.petSensitivity.toFixed(1)}×`} min={0.5} max={1.8} step={0.1} value={settings.petSensitivity} onChange={(v) => patch({ petSensitivity: v })} />
                 <SliderRow label="Idle Before Rest" valueLabel={`${Math.round(settings.idleSecs)}s`} min={4} max={30} step={1} value={settings.idleSecs} onChange={(v) => patch({ idleSecs: v })} />
               </div>
-              <ToggleRow label="Idle Rest &amp; Sleep" desc="Sit, loaf, lie down, and nap when idle" checked={settings.sleepEnabled} onChange={() => patch({ sleepEnabled: !settings.sleepEnabled })} />
-              <ToggleRow label="Typing Rhythm" desc="Cute blinks &amp; subtle paw taps while typing (privacy-safe)" checked={settings.typingRhythm} onChange={() => patch({ typingRhythm: !settings.typingRhythm })} />
+              <ToggleRow label="Idle Rest &amp; Sleep" desc="Stretch, sit, lie down &amp; nap (keeps dancing if music plays)" checked={settings.sleepEnabled} onChange={() => patch({ sleepEnabled: !settings.sleepEnabled })} />
+              {settings.sleepEnabled && (
+                <div className="kc-subpanel">
+                  <div className="kc-label" style={{ marginTop: 0 }}>Rest Position</div>
+                  <div className="kc-pills">
+                    {REST_POSITION_OPTIONS.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        className={`kc-pill ${settings.restPosition === o.id ? 'is-active' : ''}`}
+                        onClick={() => patch({ restPosition: o.id })}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="kc-hint" style={{ marginTop: 6, marginBottom: 0 }}>
+                    {settings.restPosition === 'cursor'
+                      ? 'Stretches and naps right where your mouse stops.'
+                      : 'Trots to the chosen screen corner, stretches facing you, then naps.'}
+                  </span>
+                </div>
+              )}
+              <ToggleRow label="Typing Rhythm" desc="3D mini keyboard &amp; paw taps while typing (privacy-safe)" checked={settings.typingRhythm} onChange={() => patch({ typingRhythm: !settings.typingRhythm })} />
+              {settings.typingRhythm && (
+                <div className="kc-subpanel">
+                  <div className="kc-label" style={{ marginTop: 0 }}>Trigger Mode</div>
+                  <div className="kc-seg">
+                    {TYPING_MODE_OPTIONS.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        className={settings.typingMode === o.id ? 'is-active' : ''}
+                        onClick={() => patch({ typingMode: o.id })}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="kc-hint" style={{ marginTop: 6, marginBottom: 10 }}>
+                    {settings.typingMode === 'text_input'
+                      ? 'Shows 3D keyboard only when typing inside a text field (ignores shortcuts).'
+                      : 'Shows 3D keyboard whenever keys are pressed.'}
+                  </span>
+                  <SliderRow
+                    label="Min Keys to Trigger"
+                    valueLabel={settings.typingMinKeys <= 1 ? '1 key (instant)' : `${settings.typingMinKeys} keys`}
+                    min={1}
+                    max={20}
+                    step={1}
+                    value={settings.typingMinKeys}
+                    onChange={(v) => patch({ typingMinKeys: Math.round(v) })}
+                  />
+                  <span className="kc-hint" style={{ marginTop: 4, marginBottom: 0 }}>
+                    {settings.typingMinKeys <= 1
+                      ? 'Keyboard pops up immediately on the first key.'
+                      : `Counts keys in a burst (e.g. ${settings.typingMinKeys} keys like typing a word) before showing the keyboard.`}
+                  </span>
+                </div>
+              )}
               <ToggleRow label="Window Perching" desc="Rests along top edge of active windows" checked={settings.windowPerch} onChange={() => patch({ windowPerch: !settings.windowPerch })} />
               <ToggleRow label="Music Beat Bounce" desc="Subtle bounce from system output peak" checked={settings.musicBounce} onChange={() => patch({ musicBounce: !settings.musicBounce })} />
               <ToggleRow label="Break Stretch Reminder" desc="Stretches every few minutes" checked={settings.pomodoroEnabled} onChange={() => patch({ pomodoroEnabled: !settings.pomodoroEnabled })} />

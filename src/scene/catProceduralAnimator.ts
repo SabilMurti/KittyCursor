@@ -44,7 +44,7 @@ export interface ProceduralInput {
 
 export const SLAP_BASE_UP_SEC = 0.042;
 export const SLAP_BASE_DOWN_SEC = 0.068;
-export const SLAP_BASE_HOLD_SEC = 0.048;
+export const SLAP_BASE_HOLD_SEC = 0.135; // sticky contact hold on the ground before recovering!
 export const SLAP_BASE_RET_SEC = 0.082;
 
 export function resolveAnimSpeeds(raw?: Partial<AnimSpeeds>): AnimSpeeds {
@@ -451,12 +451,14 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setT('Ear_R', -0.06 + 0.10 * snap);
           if (k > 0.35) impactFx = isL ? 'left' : 'right';
         } else if (stateTime < up + down + hold) {
-          // 3) Crisp floor-contact hold with forward paw reach
-          setT(`FL_Up_${side}`, -0.68, 0, sgn * 0.08, undefined, 1.32);
-          setT(`FL_Low_${side}`, 0.04);
-          hipsOffset.y = -0.016;
-          hipsOffset.z = 0.052;
-          targetSquash = 0.94;
+          // 3) Sticky floor-contact hold with subtle press settle before releasing!
+          const hp = clamp((stateTime - up - down) / hold, 0, 1);
+          const press = Math.sin(Math.min(1, hp * 3.0) * Math.PI) * 0.025;
+          setT(`FL_Up_${side}`, -0.68 - press, 0, sgn * 0.08, undefined, 1.32);
+          setT(`FL_Low_${side}`, 0.04 + press * 0.8);
+          hipsOffset.y = -0.018 - press * 0.4;
+          hipsOffset.z = 0.056;
+          targetSquash = 0.93 - press * 0.6;
           setT('Hips', 0.06, sgn * 0.06, 0);
           setT('Spine_02', 0.09, sgn * 0.05, 0);
           setT('Head', 0.08, sgn * 0.05, sgn * 0.03);
@@ -962,13 +964,31 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         }
         const headT = targets.get('Head');
         if (headT) {
-          headT.rx += beatBounce * 0.16 + typingTap * 0.10 + typingHold * 0.08;
-          headT.rz += (typingSide * typingTap * 0.08) + Math.sin(elapsed * 8.5) * beatBounce * 0.09;
+          headT.rx += beatBounce * 0.34 + typingTap * 0.10 + typingHold * 0.08;
+          headT.rz += (typingSide * typingTap * 0.08) + Math.sin(elapsed * 9.5) * beatBounce * 0.22;
+        }
+        if (beatBounce > 0.02) {
+          const sp1 = targets.get('Spine_01');
+          const sp2 = targets.get('Spine_02');
+          if (sp1) sp1.rx += beatBounce * 0.10;
+          if (sp2) sp2.rx += beatBounce * 0.14;
+          const tail1 = targets.get('Tail_01');
+          const tail3 = targets.get('Tail_03');
+          const bWag = Math.sin(elapsed * 9.5) * 0.32 * beatBounce;
+          if (tail1) tail1.rz += bWag;
+          if (tail3) tail3.rz += bWag * 1.15;
+          shadowLift = Math.max(shadowLift, beatBounce * 0.12);
         }
         const earL = targets.get('Ear_L');
         const earR = targets.get('Ear_R');
-        if (earL) earL.rx -= beatBounce * 0.24 + typingTap * (typingSide < 0 ? 0.18 : 0.06);
-        if (earR) earR.rx -= beatBounce * 0.24 + typingTap * (typingSide > 0 ? 0.18 : 0.06);
+        if (earL) {
+          earL.rx -= beatBounce * 0.42 + typingTap * (typingSide < 0 ? 0.18 : 0.06);
+          earL.rz -= beatBounce * 0.14;
+        }
+        if (earR) {
+          earR.rx -= beatBounce * 0.42 + typingTap * (typingSide > 0 ? 0.18 : 0.06);
+          earR.rz += beatBounce * 0.14;
+        }
         if (typingHold > 0.02 && isQuietPose) {
           const sway = Math.sin(elapsed * 6.2) * 0.16 * typingHold;
           const tail1 = targets.get('Tail_01');
@@ -976,8 +996,8 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           if (tail1) tail1.rz += sway;
           if (tail3) tail3.rz += sway * 1.1;
         }
-        hipsOffset.y += beatBounce * 0.045;
-        targetSquash -= beatBounce * 0.06 + typingTap * 0.03;
+        hipsOffset.y += beatBounce * 0.145;
+        targetSquash -= beatBounce * 0.16 + typingTap * 0.03;
       }
 
       // Allow deeper squash/stretch for super snappy anime paw slams!

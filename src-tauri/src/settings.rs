@@ -77,6 +77,8 @@ pub struct CatSettings {
     pub companion_mode: String,     // "mini" | "mixed"
     pub compact_overlay: bool,      // shrink overlay HWND to active pet/toy bounding box
     pub typing_rhythm: bool,        // bongo-style tap on keydown (ZERO keylogging!)
+    pub typing_mode: String,        // "any_key" | "text_input"
+    pub typing_min_keys: u8,        // 1..=20 minimum keys in a burst before keyboard appears
     pub window_perch: bool,         // trots to active window title bar when idle
     pub music_bounce: bool,         // subtle rhythmic bounce from system output peak meter
     pub pomodoro_enabled: bool,
@@ -90,6 +92,7 @@ pub struct CatSettings {
     pub show_hotspot: bool,         // tiny dot at mouse tip
     pub show_bones: bool,           // debug skeleton overlay
     pub sleep_enabled: bool,        // sit -> stretch -> lie down -> sleep when idle
+    pub rest_position: String,      // "cursor" | "bottom_right" | "bottom_left" | "top_right" | "top_left"
     pub auto_start: bool,           // Windows HKCU Run entry
     pub auto_check_updates: bool,   // silently checks GitHub Releases on startup
     pub gpu_mode: String,           // "auto" | "high" | "eco" (WebView2 GPU acceleration profile)
@@ -126,6 +129,8 @@ impl Default for CatSettings {
             companion_mode: "mini".to_string(),
             compact_overlay: false,
             typing_rhythm: true,
+            typing_mode: "any_key".to_string(),
+            typing_min_keys: 1,
             window_perch: true,
             music_bounce: false,
             pomodoro_enabled: false,
@@ -139,6 +144,7 @@ impl Default for CatSettings {
             show_hotspot: true,
             show_bones: false,
             sleep_enabled: true,
+            rest_position: "cursor".to_string(),
             auto_start: false,
             auto_check_updates: true,
             gpu_mode: "auto".to_string(),
@@ -221,6 +227,10 @@ impl CatSettings {
             self.toy_mode = "none".to_string();
         }
         self.companion_count = self.companion_count.min(2);
+        if !matches!(self.typing_mode.as_str(), "any_key" | "text_input") {
+            self.typing_mode = "any_key".to_string();
+        }
+        self.typing_min_keys = self.typing_min_keys.clamp(1, 20);
         if !matches!(self.companion_mode.as_str(), "mini" | "mixed") {
             self.companion_mode = "mini".to_string();
         }
@@ -236,6 +246,12 @@ impl CatSettings {
             self.fx_style = "minimal".to_string();
         }
         self.fx_enabled = self.fx_style != "off";
+        if !matches!(
+            self.rest_position.as_str(),
+            "cursor" | "bottom_right" | "bottom_left" | "top_right" | "top_left"
+        ) {
+            self.rest_position = "cursor".to_string();
+        }
         self.anim_speeds = self.anim_speeds.sanitized();
         self
     }
@@ -371,5 +387,39 @@ mod tests {
         assert_eq!(hostile.anim_speeds.idle, 1.5);
         assert_eq!(hostile.anim_speeds.tricks, 2.0);
         assert_eq!(hostile.anim_speeds.reactions, 0.4);
+    }
+
+    #[test]
+    fn typing_mode_and_min_keys_sanitization() {
+        let legacy: CatSettings = serde_json::from_str(r#"{"scale":0.7}"#).unwrap();
+        assert_eq!(legacy.typing_mode, "any_key");
+        assert_eq!(legacy.typing_min_keys, 1);
+
+        let hostile = CatSettings {
+            typing_mode: "bogus".to_string(),
+            typing_min_keys: 255,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(hostile.typing_mode, "any_key");
+        assert_eq!(hostile.typing_min_keys, 20);
+
+        let zero = CatSettings {
+            typing_mode: "text_input".to_string(),
+            typing_min_keys: 0,
+            rest_position: "invalid_corner".to_string(),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(zero.typing_mode, "text_input");
+        assert_eq!(zero.typing_min_keys, 1);
+        assert_eq!(zero.rest_position, "cursor");
+
+        let br = CatSettings {
+            rest_position: "bottom_right".to_string(),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(br.rest_position, "bottom_right");
     }
 }

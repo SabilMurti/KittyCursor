@@ -28,6 +28,8 @@ export type AccessoryType = 'none' | 'bow' | 'hat' | 'glasses' | 'collar';
 export type OutlineStyle = 'normal' | 'thin' | 'none';
 export type ToyMode = 'none' | 'yarn' | 'mouse' | 'feather' | 'fish' | 'surprise';
 export type ShellCursorMode = 'cat' | 'os' | 'off';
+export type TypingMode = 'any_key' | 'text_input';
+export type RestPosition = 'cursor' | 'bottom_right' | 'bottom_left' | 'top_right' | 'top_left';
 export type GpuMode = 'auto' | 'high' | 'eco';
 export type FurStyle = 'smooth' | 'fluffy' | 'plush';
 
@@ -97,6 +99,8 @@ export interface CatSettings {
   companionMode: CompanionMode;
   compactOverlay: boolean;
   typingRhythm: boolean;
+  typingMode: TypingMode;
+  typingMinKeys: number;    // 1 .. 20
   windowPerch: boolean;
   musicBounce: boolean;
   pomodoroEnabled: boolean;
@@ -110,6 +114,7 @@ export interface CatSettings {
   showHotspot: boolean;
   showBones: boolean;
   sleepEnabled: boolean;
+  restPosition: RestPosition;
   autoStart: boolean;
   autoCheckUpdates: boolean;
   gpuMode: GpuMode;
@@ -159,6 +164,8 @@ export const DEFAULT_SETTINGS: CatSettings = {
   companionMode: 'mini',
   compactOverlay: false,
   typingRhythm: true,
+  typingMode: 'any_key',
+  typingMinKeys: 1,
   windowPerch: true,
   musicBounce: false,
   pomodoroEnabled: false,
@@ -172,6 +179,7 @@ export const DEFAULT_SETTINGS: CatSettings = {
   showHotspot: true,
   showBones: false,
   sleepEnabled: true,
+  restPosition: 'cursor',
   autoStart: false,
   autoCheckUpdates: true,
   gpuMode: 'auto',

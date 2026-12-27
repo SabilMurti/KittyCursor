@@ -305,10 +305,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let typingHappyUntil = 0;
       let lastTypingBlinkAt = 0;
       let typingCount = 0;
+      let typingStreak = 0;
+      let typingActive = false;
       let lastTypeEventAt = 0;
       let perchTarget: PerchTarget | null = null;
       let audioPeak = 0;
       let smoothPeak = 0;
+      let lastMusicBeatAt = 0;
+      let restSettledAt = 0;
       let scrollDir = 1;
       let dblSlapSide = -1;
       let demoTypeUntil = 0;
@@ -635,7 +639,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         const fx = activeFxStyle();
         if (!fxLayer || fx === 'off' || activeFxCount >= MAX_FX_NODES) return;
         const now = performance.now();
-        const minGap = kind === 'left' || kind === 'right' || kind === 'both' ? Math.min(110, Math.max(55, slapMs(kind === 'both') * 0.45)) : 130;
+        const minGap = kind === 'left' || kind === 'right' || kind === 'both' ? 115 : 150;
         if (now - lastImpactAt < minGap) return;
         lastImpactAt = now;
 
@@ -652,20 +656,37 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           const tickCount = kind === 'both' ? 5 : 3;
           const baseAngles =
             kind === 'both'
-              ? [-140, -100, -60, 140, 40]
+              ? [-145, -110, -70, -35, 35]
               : kind === 'left'
-                ? [-150, -120, -85]
-                : [-95, -60, -30];
+                ? [-150, -118, -86]
+                : [-94, -62, -30];
+          const dist = kind === 'both' ? 10 : 8;
           for (let i = 0; i < tickCount; i++) {
             const ang = (baseAngles[i] * Math.PI) / 180;
-            const r = kind === 'both' ? 14 : 11;
+            const r = kind === 'both' ? 15 : 12;
             const el = document.createElement('div');
             el.className = 'cat-impact-tick';
             el.style.left = `${(cx + Math.cos(ang) * r).toFixed(1)}px`;
             el.style.top = `${(cy + Math.sin(ang) * r).toFixed(1)}px`;
-            el.style.setProperty('--tick-ang', `${baseAngles[i]}deg`);
-            el.style.setProperty('--tick-dist', `${kind === 'both' ? 9 : 7}px`);
+            el.style.setProperty('--ang', `${baseAngles[i]}deg`);
+            el.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(1)}px`);
+            el.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(1)}px`);
             addFx(fxLayer, el, 210);
+          }
+          // Subtle cute cartoon dust/smoke puffs drifting sideways from under the paw!
+          const puffCount = kind === 'both' ? 4 : 3;
+          for (let i = 0; i < puffCount && activeFxCount < MAX_FX_NODES; i++) {
+            const puff = document.createElement('div');
+            puff.className = 'cat-impact-puff';
+            const spread = kind === 'both' ? (i - 1.5) * 14 : (i - 1) * 11;
+            const sz = 7 + (i % 2) * 3.5;
+            puff.style.width = `${sz}px`;
+            puff.style.height = `${sz}px`;
+            puff.style.left = `${(cx + spread * 0.45).toFixed(1)}px`;
+            puff.style.top = `${(cy + 2).toFixed(1)}px`;
+            puff.style.setProperty('--pdx', `${(spread * 1.15).toFixed(1)}px`);
+            puff.style.setProperty('--pdy', `${(-5 - (i % 2) * 4).toFixed(1)}px`);
+            addFx(fxLayer, puff, 290);
           }
           if (fx === 'soft' && sparkleLayer && activeFxCount < MAX_FX_NODES) {
             for (let i = 0; i < 2; i++) {
@@ -692,6 +713,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           el.className = 'cat-whip-line';
           el.style.left = `${(cx - 12).toFixed(1)}px`;
           el.style.top = `${(cy - 16).toFixed(1)}px`;
+          el.style.setProperty('--dir', scrollDir >= 0 ? '1' : '-1');
           el.innerHTML = '<svg viewBox="0 0 28 34" width="24" height="30"><path d="M5 30 Q24 18 11 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
           addFx(fxLayer, el, 270);
         }
@@ -883,29 +905,40 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           triggerAction('meow', scaledMs(950, 'tricks'));
         }
         if ((events & EVT_TYPE_TAP) && settings.typingRhythm) {
-          typingTap = 1.0;
-          typingHold = 1.0;
-          typingSide = -typingSide;
-          if (now - lastTypeEventAt > 1200) typingCount = 0;
+          if (now - lastTypeEventAt > 2500) {
+            typingStreak = 0;
+            typingActive = false;
+            typingCount = 0;
+          }
           lastTypeEventAt = now;
-          typingCount += 1;
-          if (now - lastTypingBlinkAt > 260) {
-            typingBlinkPulse = 1.0;
-            lastTypingBlinkAt = now;
-            if (typingCount >= 6 && typingCount % 5 === 0) typingHappyUntil = now + 240;
+          typingStreak += 1;
+          const minKeys = Math.max(1, Math.min(20, Math.round(settings.typingMinKeys || 1)));
+          if (typingActive || typingStreak >= minKeys) {
+            typingActive = true;
+            typingTap = 1.0;
+            typingHold = 1.0;
+            typingSide = -typingSide;
+            typingCount += 1;
+            if (now - lastTypingBlinkAt > 260) {
+              typingBlinkPulse = 1.0;
+              lastTypingBlinkAt = now;
+              if (typingCount >= 6 && typingCount % 5 === 0) typingHappyUntil = now + 240;
+            }
+            if (wasSleeping) {
+              wasSleeping = false;
+              triggerAction('wake_up', 520);
+            }
+            lastMoveAt = Math.max(lastMoveAt, now - 4000);
           }
-          if (wasSleeping) {
-            wasSleeping = false;
-            triggerAction('wake_up', 520);
-          }
-          lastMoveAt = Math.max(lastMoveAt, now - 4000);
         }
       };
 
       const clampPetPos = () => {
+        // Keep the pet unrestricted across edges & taskbar; only catch disconnected-monitor stragglers.
         const sizePx = Math.round(BASE_SIZE * settings.scale);
-        posX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
-        posY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
+        const pad = sizePx;
+        posX = Math.max(-pad, Math.min(viewW + pad, posX));
+        posY = Math.max(-pad, Math.min(viewH + pad, posY));
       };
 
       handleApiRef.current = {
@@ -1037,17 +1070,54 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         const dirY = Math.cos(facingYaw);
         const idleSecsPre = (now - lastMoveAt) / 1000;
         const baseIdle = Math.max(4, settings.idleSecs || 8);
+        const musicPlaying = settings.musicBounce && (smoothPeak > 0.06 || (lastMusicBeatAt > 0 && now - lastMusicBeatAt < 1800));
         const isEatingGoal = toy.bowlActive && !toy.bowlPlacing && idleSecsPre > 0.8 && !isLeftHeld;
+        const wantsCornerRest =
+          settings.sleepEnabled &&
+          settings.restPosition !== 'cursor' &&
+          !isEatingGoal &&
+          !musicPlaying &&
+          !isLeftHeld &&
+          !overrideState &&
+          idleSecsPre >= baseIdle;
+        let cornerX = posX;
+        let cornerY = posY;
+        if (wantsCornerRest) {
+          const mx = Math.max(58, Math.round(sizePx * 0.42 + 18));
+          const myTop = Math.max(58, Math.round(sizePx * 0.42 + 18));
+          const myBot = Math.max(82, Math.round(sizePx * 0.42 + 54));
+          cornerX = settings.restPosition === 'bottom_left' || settings.restPosition === 'top_left' ? mx : viewW - mx;
+          cornerY = settings.restPosition === 'top_left' || settings.restPosition === 'top_right' ? myTop : viewH - myBot;
+        }
         const isPerching = Boolean(
-          !isEatingGoal && settings.windowPerch && perchTarget && idleSecsPre >= baseIdle && !isLeftHeld && !overrideState
+          !isEatingGoal &&
+            !wantsCornerRest &&
+            !musicPlaying &&
+            settings.windowPerch &&
+            perchTarget &&
+            idleSecsPre >= baseIdle &&
+            !isLeftHeld &&
+            !overrideState
         );
         // ZERO backward slide on click!
         const pawReach = settings.offsetPx * sc;
-        const rawGoalX = isEatingGoal ? toy.bowlX - 28 * sc : isPerching && perchTarget ? perchTarget.x : targetX - dirX * pawReach;
-        const rawGoalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 36 * sc - dirY * (pawReach * 0.42);
-        const goalX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, rawGoalX));
-        const goalY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, rawGoalY));
-        const springRate = isPerching || isEatingGoal ? 3.8 : 11.5 * settings.speed;
+        const rawGoalX = isEatingGoal
+          ? toy.bowlX - 28 * sc
+          : wantsCornerRest
+            ? cornerX
+            : isPerching && perchTarget
+              ? perchTarget.x
+              : targetX - dirX * pawReach;
+        const rawGoalY = isEatingGoal
+          ? toy.bowlY + 12 * sc
+          : wantsCornerRest
+            ? cornerY
+            : isPerching && perchTarget
+              ? perchTarget.y - 10 * sc
+              : targetY - 36 * sc - dirY * (pawReach * 0.42);
+        const goalX = rawGoalX;
+        const goalY = rawGoalY;
+        const springRate = isPerching || isEatingGoal || wantsCornerRest ? 3.8 : 11.5 * settings.speed;
         const springK = 1 - Math.exp(-dt * springRate);
 
         const nextX = posX + (goalX - posX) * springK;
@@ -1068,14 +1138,40 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         }
         typingTap = Math.max(0, typingTap - dt * 6.5);
         typingHold = Math.max(0, typingHold - dt * 0.78);
+        if (typingHold <= 0.01 && now >= demoTypeUntil) {
+          typingActive = false;
+          if (now - lastTypeEventAt > 2500) typingStreak = 0;
+        }
         typingBlinkPulse = Math.max(0, typingBlinkPulse - dt * 7.2);
         const typingHappy = now < typingHappyUntil;
-        const targetBeat = settings.musicBounce ? Math.max(0, (audioPeak - 0.04) * 1.35) : 0;
-        smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 18 : 7)));
+        const targetBeat = settings.musicBounce
+          ? Math.min(1, Math.pow(Math.max(0, (audioPeak - 0.02) * 1.55), 0.78))
+          : 0;
+        smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 28 : 9)));
+        if (settings.musicBounce && smoothPeak > 0.06) {
+          lastMusicBeatAt = now;
+        }
+        const isMusicGrooving = settings.musicBounce && (smoothPeak > 0.06 || (lastMusicBeatAt > 0 && now - lastMusicBeatAt < 1800));
 
         const speed = Math.hypot(velX, velY);
         const idleSecs = (now - lastMoveAt) / 1000;
         if (overrideState && now > overrideUntil) overrideState = null;
+
+        const isRestEligible =
+          settings.sleepEnabled &&
+          !isMusicGrooving &&
+          !isEatingGoal &&
+          !isLeftHeld &&
+          !overrideState &&
+          idleSecs >= baseIdle;
+        const distToCorner = wantsCornerRest ? Math.hypot(cornerX - posX, cornerY - posY) : 0;
+        const arrivedAtRest = isRestEligible && (!wantsCornerRest || distToCorner < 18);
+        if (arrivedAtRest) {
+          if (restSettledAt === 0) restSettledAt = now;
+        } else if (!isRestEligible || isMusicGrooving || speed > 65 || isLeftHeld) {
+          restSettledAt = 0;
+        }
+        const restSecs = restSettledAt > 0 ? (now - restSettledAt) / 1000 : 0;
 
         if (isLeftHeld && dragDist > 14) {
           curState = 'drag_grab';
@@ -1095,17 +1191,35 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
         } else if (isEatingGoal && Math.hypot(toy.bowlX - posX, toy.bowlY - posY) < 62) {
           curState = 'eat';
-        } else if (settings.sleepEnabled && idleSecs > baseIdle + 13) {
+        } else if (isMusicGrooving) {
+          // Keep dancing to the music and never fall asleep!
+          curState = 'idle';
+          wasSleeping = false;
+        } else if (arrivedAtRest && restSecs > 10.5) {
           curState = 'sleep';
           wasSleeping = true;
-        } else if (settings.sleepEnabled && idleSecs > baseIdle + 8) {
+        } else if (arrivedAtRest && restSecs > 6.0) {
           curState = 'lie_down';
-        } else if (settings.sleepEnabled && idleSecs > baseIdle + 5) {
-          curState = 'stretch';
-        } else if (settings.sleepEnabled && idleSecs > baseIdle) {
+        } else if (arrivedAtRest && restSecs > 2.4) {
           curState = 'sit';
+        } else if (arrivedAtRest) {
+          // Full body stretch FIRST right before settling down to rest!
+          curState = 'stretch';
         } else {
           curState = 'idle';
+        }
+
+        // Always turn to face forward (never show back!) while resting or dancing to music
+        const isRestPose = curState === 'stretch' || curState === 'sit' || curState === 'lie_down' || curState === 'sleep';
+        if (isMusicGrooving && !isLeftHeld && speed <= 65 && !overrideState) {
+          targetYaw = 0.26;
+        } else if (isRestPose && !isLeftHeld && !overrideState) {
+          targetYaw =
+            wantsCornerRest && (settings.restPosition === 'bottom_right' || settings.restPosition === 'top_right')
+              ? -0.40
+              : wantsCornerRest && (settings.restPosition === 'bottom_left' || settings.restPosition === 'top_left')
+                ? 0.40
+                : 0.36;
         }
 
         if (curState !== reportedState) {
@@ -1171,7 +1285,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (spinnerEl) spinnerEl.classList.toggle('is-visible', curState === 'loading');
         if (dizzyEl) dizzyEl.classList.toggle('is-visible', curState === 'spin_fall' && showFx);
         if (wiggleEl) wiggleEl.classList.toggle('is-visible', curState === 'purr_turn' && showFx);
-        if (noteEl) noteEl.classList.toggle('is-visible', curState === 'meow' && showFx);
+        if (noteEl) noteEl.classList.toggle('is-visible', (curState === 'meow' || (settings.musicBounce && smoothPeak > 0.22)) && showFx);
 
         const yawDiff = shortestAngleDiff(facingYaw, targetYaw);
         facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
@@ -1189,6 +1303,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           typingTap < 0.02 &&
           typingHold < 0.04 &&
           typingBlinkPulse < 0.02 &&
+          !isMusicGrooving &&
+          smoothPeak < 0.02 &&
           speed < 12 &&
           Math.abs(yawDiff) < 0.02 &&
           compCount === 0 &&
@@ -1261,6 +1377,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
                 speed: Math.hypot(ag.vx, ag.vy),
                 velX: ag.vx,
                 velY: ag.vy,
+                beatBounce: smoothPeak,
                 animSpeeds: settings.animSpeeds,
                 hoverInteractive: false,
                 reducedMotion: false,

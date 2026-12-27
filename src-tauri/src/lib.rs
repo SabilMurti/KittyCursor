@@ -31,7 +31,7 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
         &s.fur_theme,
         s.auto_hide_fullscreen,
     );
-    win_input::set_companion_flags(s.typing_rhythm, s.window_perch, s.music_bounce);
+    win_input::set_companion_flags(s.typing_rhythm, &s.typing_mode, s.window_perch, s.music_bounce);
     win_input::set_compact_overlay(s.compact_overlay);
     let _ = app.emit("settings-changed", s.clone());
     if let Some(overlay) = app.get_webview_window("overlay") {
@@ -432,7 +432,7 @@ pub fn run() {
                 &initial.fur_theme,
                 initial.auto_hide_fullscreen,
             );
-            win_input::set_companion_flags(initial.typing_rhythm, initial.window_perch, initial.music_bounce);
+            win_input::set_companion_flags(initial.typing_rhythm, &initial.typing_mode, initial.window_perch, initial.music_bounce);
             win_input::set_compact_overlay(initial.compact_overlay);
 
             // System Tray with size presets & desktop toy toggles

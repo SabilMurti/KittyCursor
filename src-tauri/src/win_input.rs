@@ -101,13 +101,24 @@ mod imp {
     type HookProc = Option<unsafe extern "system" fn(i32, usize, isize) -> isize>;
 
     #[repr(C)]
-    struct AppBarData {
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct GuiThreadInfo {
         cb_size: u32,
-        h_wnd: *mut c_void,
-        u_callback_message: u32,
-        u_edge: u32,
-        rc: Rect,
-        l_param: isize,
+        flags: u32,
+        hwnd_active: *mut c_void,
+        hwnd_focus: *mut c_void,
+        hwnd_capture: *mut c_void,
+        hwnd_menu_owner: *mut c_void,
+        hwnd_move_size: *mut c_void,
+        hwnd_caret: *mut c_void,
+        rc_caret: Rect,
     }
 
     #[link(name = "user32")]
@@ -137,7 +148,6 @@ mod imp {
         fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
         fn SetWindowPos(hwnd: *mut c_void, insert_after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn GetForegroundWindow() -> *mut c_void;
-        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> *mut c_void;
         fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
         fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
         fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
@@ -146,12 +156,25 @@ mod imp {
         fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
         fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
         fn GetAsyncKeyState(v_key: i32) -> i16;
+        fn GetGUIThreadInfo(id_thread: u32, pgui: *mut GuiThreadInfo) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            rclsid: *const Guid,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: u32,
+            riid: *const Guid,
+            ppv: *mut *mut c_void,
+        ) -> i32;
     }
 
     #[link(name = "shell32")]
     extern "system" {
         fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
-        fn SHAppBarMessage(dw_message: u32, p_data: *mut AppBarData) -> usize;
     }
 
     #[link(name = "kernel32")]
@@ -167,7 +190,36 @@ mod imp {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const VK_CONTROL: i32 = 0x11;
+    const VK_MENU: i32 = 0x12;
+    const VK_LWIN: i32 = 0x5B;
+    const VK_RWIN: i32 = 0x5C;
     const VK_ESCAPE: u32 = 0x1B;
+    const GUI_CARETBLINKING: u32 = 0x00000001;
+    const COINIT_MULTITHREADED: u32 = 0;
+    const CLSCTX_INPROC_SERVER: u32 = 1;
+    const UIA_VALUE_PATTERN_ID: i32 = 10002;
+    const UIA_TEXT_EDIT_PATTERN_ID: i32 = 10032;
+    const UIA_COMBOBOX_CONTROL_TYPE_ID: i32 = 50003;
+    const UIA_EDIT_CONTROL_TYPE_ID: i32 = 50004;
+    const UIA_DOCUMENT_CONTROL_TYPE_ID: i32 = 50030;
+    const CLSID_CUI_AUTOMATION: Guid = Guid {
+        data1: 0xff48dba4,
+        data2: 0x60ef,
+        data3: 0x4201,
+        data4: [0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e],
+    };
+    const IID_IUI_AUTOMATION: Guid = Guid {
+        data1: 0x30cbe57d,
+        data2: 0xd9d0,
+        data3: 0x452a,
+        data4: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee],
+    };
+    const IID_IUI_AUTOMATION_VALUE_PATTERN: Guid = Guid {
+        data1: 0xa94cd8b1,
+        data2: 0x0844,
+        data3: 0x4cd6,
+        data4: [0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9],
+    };
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const GWL_STYLE: i32 = -16;
     const GWL_EXSTYLE: i32 = -20;
@@ -175,9 +227,6 @@ mod imp {
     const WS_EX_TOOLWINDOW: i32 = 0x00000080;
     const WS_EX_APPWINDOW: i32 = 0x00040000;
     const WS_EX_NOACTIVATE: i32 = 0x08000000;
-    const ABM_GETSTATE: u32 = 4;
-    const ABM_GETTASKBARPOS: u32 = 5;
-    const ABS_AUTOHIDE: usize = 1;
 
     // Note: intentionally exclude QUNS_BUSY (2) because Windows 11 reports QUNS_BUSY even on
     // normal desktops with DND/Focus Assist or floating notch/overlay widgets!
@@ -256,6 +305,9 @@ mod imp {
     static COMPACT_OVERLAY_ON: AtomicBool = AtomicBool::new(true);
     static BOWL_PLACING: AtomicBool = AtomicBool::new(false);
     static TYPING_RHYTHM_ON: AtomicBool = AtomicBool::new(true);
+    // 0 = any_key, 1 = text_input
+    static TYPING_MODE: AtomicU32 = AtomicU32::new(0);
+    static FOCUSED_IS_TEXT_INPUT: AtomicBool = AtomicBool::new(false);
     static WINDOW_PERCH_ON: AtomicBool = AtomicBool::new(true);
     static MUSIC_BOUNCE_ON: AtomicBool = AtomicBool::new(false);
     static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -324,74 +376,10 @@ mod imp {
         }
     }
 
-    fn taskbar_info() -> (bool, u32, Rect) {
-        unsafe {
-            let mut abd = AppBarData {
-                cb_size: std::mem::size_of::<AppBarData>() as u32,
-                h_wnd: std::ptr::null_mut(),
-                u_callback_message: 0,
-                u_edge: 3,
-                rc: Rect { left: 0, top: 0, right: 0, bottom: 0 },
-                l_param: 0,
-            };
-            let state = SHAppBarMessage(ABM_GETSTATE, &mut abd);
-            let auto_hide = (state & ABS_AUTOHIDE) != 0;
-            let ok = SHAppBarMessage(ABM_GETTASKBARPOS, &mut abd);
-            let edge = if ok != 0 { abd.u_edge } else { 3 };
-            (auto_hide, edge, abd.rc)
-        }
-    }
-
-    /// Leaves a 4px unobstructed strip along the Windows taskbar edge (top/bottom/left/right)
-    /// — clearing Windows 11's 2px EdgeUiInputWndClass hover trigger strip with 2px margin —
-    /// so auto-hide taskbar slides out reliably on hover!
+    /// Cover the full virtual screen with zero taskbar strip gap so the pet follows
+    /// the mouse unrestricted across every edge, corner, and above the taskbar.
     pub fn overlay_bounds() -> VirtualBounds {
-        let mut b = virtual_bounds();
-        let (auto_hide, edge, _rc) = taskbar_info();
-        let gap = if auto_hide { 4 } else { 1 };
-        match edge {
-            0 if b.width > gap => { b.x += gap; b.width -= gap; }
-            1 if b.height > gap => { b.y += gap; b.height -= gap; }
-            2 if b.width > gap => { b.width -= gap; }
-            _ if b.height > gap => { b.height -= gap; }
-            _ => {}
-        }
-        b
-    }
-
-    fn is_cursor_near_taskbar_edge(x: i32, y: i32, b: VirtualBounds, auto_hide: bool, edge: u32) -> bool {
-        if !auto_hide {
-            return false;
-        }
-        let margin = 20;
-        match edge {
-            0 => x <= b.x + margin,
-            1 => y <= b.y + margin,
-            2 => x >= b.x + b.width - margin,
-            _ => y >= b.y + b.height - margin,
-        }
-    }
-
-    fn lower_overlay_below_taskbar() {
-        let h = OVERLAY_HWND.load(Ordering::Relaxed);
-        if h == 0 {
-            return;
-        }
-        unsafe {
-            let cls: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
-            let tb = FindWindowW(cls.as_ptr(), std::ptr::null());
-            if !tb.is_null() {
-                SetWindowPos(
-                    h as *mut c_void,
-                    tb as isize,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
+        virtual_bounds()
     }
 
     pub fn set_compact_overlay(enabled: bool) {
@@ -713,10 +701,198 @@ mod imp {
         CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param)
     }
 
-    pub fn set_companion_flags(typing_rhythm: bool, window_perch: bool, music_bounce: bool) {
+    pub fn set_companion_flags(typing_rhythm: bool, typing_mode: &str, window_perch: bool, music_bounce: bool) {
         TYPING_RHYTHM_ON.store(typing_rhythm, Ordering::Relaxed);
+        let tm = if typing_mode == "text_input" { 1 } else { 0 };
+        TYPING_MODE.store(tm, Ordering::Relaxed);
         WINDOW_PERCH_ON.store(window_perch, Ordering::Relaxed);
         MUSIC_BOUNCE_ON.store(music_bounce, Ordering::Relaxed);
+    }
+
+    fn is_typing_vk(vk: u32) -> bool {
+        // Privacy-safe category check only: accepts printable & editing keys, ignores modifiers/F-keys/nav.
+        matches!(
+            vk,
+            0x08        // Backspace
+            | 0x0D      // Enter
+            | 0x20      // Space
+            | 0x2E      // Delete
+            | 0x30..=0x39 // 0..9
+            | 0x41..=0x5A // A..Z
+            | 0x60..=0x6F // Numpad digits & math operators
+            | 0xBA..=0xC0 // OEM punctuation
+            | 0xDB..=0xDF // OEM brackets/quotes
+            | 0xE2        // OEM backslash
+        )
+    }
+
+    struct UiaProbe {
+        ptr: *mut c_void,
+        com_inited: bool,
+    }
+
+    impl UiaProbe {
+        fn new() -> Self {
+            unsafe {
+                let hr_init = CoInitializeEx(std::ptr::null_mut(), COINIT_MULTITHREADED);
+                let com_inited = hr_init == 0 || hr_init == 1;
+                let mut ptr: *mut c_void = std::ptr::null_mut();
+                let hr = CoCreateInstance(
+                    &CLSID_CUI_AUTOMATION,
+                    std::ptr::null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_IUI_AUTOMATION,
+                    &mut ptr,
+                );
+                if hr < 0 {
+                    ptr = std::ptr::null_mut();
+                }
+                Self { ptr, com_inited }
+            }
+        }
+
+        unsafe fn com_release(obj: *mut c_void) {
+            if obj.is_null() {
+                return;
+            }
+            let vtbl = *(obj as *const *const *const c_void);
+            let release: extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*vtbl.add(2));
+            release(obj);
+        }
+
+        fn is_focused_text_input(&self) -> bool {
+            unsafe {
+                // 1) Fast Win32 caret & classic edit class check (Notepad, Explorer rename, RichEdit, Scintilla)
+                let fg = GetForegroundWindow();
+                if !fg.is_null() {
+                    let mut pid: u32 = 0;
+                    let tid = GetWindowThreadProcessId(fg, &mut pid);
+                    if tid != 0 {
+                        let mut gui = GuiThreadInfo {
+                            cb_size: std::mem::size_of::<GuiThreadInfo>() as u32,
+                            flags: 0,
+                            hwnd_active: std::ptr::null_mut(),
+                            hwnd_focus: std::ptr::null_mut(),
+                            hwnd_capture: std::ptr::null_mut(),
+                            hwnd_menu_owner: std::ptr::null_mut(),
+                            hwnd_move_size: std::ptr::null_mut(),
+                            hwnd_caret: std::ptr::null_mut(),
+                            rc_caret: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                        };
+                        if GetGUIThreadInfo(tid, &mut gui) != 0 {
+                            if !gui.hwnd_caret.is_null() || (gui.flags & GUI_CARETBLINKING) != 0 {
+                                return true;
+                            }
+                            if !gui.hwnd_focus.is_null() {
+                                let mut buf = [0u16; 64];
+                                let n = GetClassNameW(gui.hwnd_focus, buf.as_mut_ptr(), buf.len() as i32);
+                                if n > 0 {
+                                    let cls = String::from_utf16_lossy(&buf[..n as usize]);
+                                    if matches!(
+                                        cls.as_str(),
+                                        "Edit" | "RichEdit" | "RICHEDIT50W" | "RichEdit20W" | "RichEditD2DPT" | "Scintilla" | "TextBox"
+                                    ) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2) UI Automation check (Chrome, Edge, Electron, VS Code, Discord, WhatsApp Web, Win11 Search)
+                if self.ptr.is_null() {
+                    return false;
+                }
+                let uia_vtbl = *(self.ptr as *const *const *const c_void);
+                let get_focused: extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+                    std::mem::transmute(*uia_vtbl.add(8));
+                let mut elem: *mut c_void = std::ptr::null_mut();
+                if get_focused(self.ptr, &mut elem) < 0 || elem.is_null() {
+                    return false;
+                }
+
+                let elem_vtbl = *(elem as *const *const *const c_void);
+                let get_ctrl_type: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(*elem_vtbl.add(21));
+                let get_is_enabled: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(*elem_vtbl.add(28));
+                let get_pattern: extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> i32 =
+                    std::mem::transmute(*elem_vtbl.add(16));
+
+                let mut enabled: i32 = 1;
+                let _ = get_is_enabled(elem, &mut enabled);
+                if enabled == 0 {
+                    Self::com_release(elem);
+                    return false;
+                }
+
+                let mut ctrl_type: i32 = 0;
+                let hr_ct = get_ctrl_type(elem, &mut ctrl_type);
+                if hr_ct < 0 {
+                    Self::com_release(elem);
+                    return false;
+                }
+
+                let check_value_writable = |el: *mut c_void| -> Option<bool> {
+                    let mut unk: *mut c_void = std::ptr::null_mut();
+                    if get_pattern(el, UIA_VALUE_PATTERN_ID, &mut unk) < 0 || unk.is_null() {
+                        return None;
+                    }
+                    let u_vtbl = *(unk as *const *const *const c_void);
+                    let qi: extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
+                        std::mem::transmute(*u_vtbl.add(0));
+                    let mut vp: *mut c_void = std::ptr::null_mut();
+                    let ok = qi(unk, &IID_IUI_AUTOMATION_VALUE_PATTERN, &mut vp) >= 0 && !vp.is_null();
+                    Self::com_release(unk);
+                    if !ok {
+                        return None;
+                    }
+                    let vp_vtbl = *(vp as *const *const *const c_void);
+                    let get_ro: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                        std::mem::transmute(*vp_vtbl.add(5));
+                    let mut ro: i32 = 0;
+                    let hr = get_ro(vp, &mut ro);
+                    Self::com_release(vp);
+                    if hr >= 0 { Some(ro == 0) } else { None }
+                };
+
+                let is_text = match ctrl_type {
+                    UIA_EDIT_CONTROL_TYPE_ID => check_value_writable(elem).unwrap_or(true),
+                    UIA_COMBOBOX_CONTROL_TYPE_ID => check_value_writable(elem).unwrap_or(false),
+                    UIA_DOCUMENT_CONTROL_TYPE_ID => {
+                        let mut te_unk: *mut c_void = std::ptr::null_mut();
+                        let has_te = get_pattern(elem, UIA_TEXT_EDIT_PATTERN_ID, &mut te_unk) >= 0 && !te_unk.is_null();
+                        if !te_unk.is_null() {
+                            Self::com_release(te_unk);
+                        }
+                        if has_te {
+                            true
+                        } else {
+                            check_value_writable(elem).unwrap_or(false)
+                        }
+                    }
+                    _ => false,
+                };
+
+                Self::com_release(elem);
+                is_text
+            }
+        }
+    }
+
+    impl Drop for UiaProbe {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.ptr.is_null() {
+                    Self::com_release(self.ptr);
+                    self.ptr = std::ptr::null_mut();
+                }
+                if self.com_inited {
+                    CoUninitialize();
+                }
+            }
+        }
     }
 
     fn compute_foreground_perch(fg_opt: Option<*mut c_void>, cls: &str, ox: i32, oy: i32, sf: f64) -> Option<PerchTarget> {
@@ -759,12 +935,24 @@ mod imp {
             } else if info.vk_code == VK_ESCAPE && BOWL_PLACING.load(Ordering::Relaxed) {
                 EVENT_FLAGS.fetch_or(EVT_CANCEL, Ordering::Relaxed);
             } else if TYPING_RHYTHM_ON.load(Ordering::Relaxed) {
-                // Privacy-safe rhythm pulse ONLY — vk_code is NOT inspected, logged, or stored!
-                let t = now_ms();
-                let prev = LAST_TYPE_MS.load(Ordering::Relaxed);
-                if t.saturating_sub(prev) >= 75 {
-                    LAST_TYPE_MS.store(t, Ordering::Relaxed);
-                    EVENT_FLAGS.fetch_or(EVT_TYPE_TAP, Ordering::Relaxed);
+                let text_only = TYPING_MODE.load(Ordering::Relaxed) == 1;
+                let allow = if text_only {
+                    let shortcut_held = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0
+                        || (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0
+                        || (GetAsyncKeyState(VK_LWIN) as u16 & 0x8000) != 0
+                        || (GetAsyncKeyState(VK_RWIN) as u16 & 0x8000) != 0;
+                    !shortcut_held && is_typing_vk(info.vk_code) && FOCUSED_IS_TEXT_INPUT.load(Ordering::Relaxed)
+                } else {
+                    true
+                };
+                if allow {
+                    // Privacy-safe rhythm pulse ONLY — vk_code is NOT inspected beyond printable category, logged, or stored!
+                    let t = now_ms();
+                    let prev = LAST_TYPE_MS.load(Ordering::Relaxed);
+                    if t.saturating_sub(prev) >= 60 {
+                        LAST_TYPE_MS.store(t, Ordering::Relaxed);
+                        EVENT_FLAGS.fetch_or(EVT_TYPE_TAP, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -851,8 +1039,8 @@ mod imp {
                 let mut last_x = i32::MIN;
                 let mut last_y = i32::MIN;
                 let mut last_bounds = overlay_bounds();
-                let (mut tb_autohide, mut tb_edge, _) = taskbar_info();
                 let mut peak_meter: Option<crate::audio_meter::PeakMeter> = None;
+                let mut uia_probe: Option<UiaProbe> = None;
                 let mut last_peak: f32 = 0.0;
                 let mut ticks: u32 = 0;
 
@@ -861,19 +1049,29 @@ mod imp {
                     let y = CURSOR_Y.load(Ordering::Relaxed);
                     let events = EVENT_FLAGS.swap(0, Ordering::Relaxed);
 
-                    // Re-assert HWND_TOPMOST on clicks (beats right-click menus!) and calmly every ~200ms
-                    // ONLY when NOT near an auto-hidden taskbar edge; when cursor enters the edge,
-                    // ACTIVELY lower the overlay beneath Shell_TrayWnd so EdgeUiInputWndClass &
-                    // taskbar slide out 100% unobstructed!
+                    // Always re-assert HWND_TOPMOST on clicks (beats right-click menus & taskbar!)
+                    // and calmly every ~200ms so the pet never ducks behind Shell_TrayWnd or edges.
                     let fs_hidden = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
                     let cur_swap = ACTIVE_SWAP_STATE.load(Ordering::Relaxed);
-                    let near_tb = is_cursor_near_taskbar_edge(x, y, last_bounds, tb_autohide, tb_edge);
                     if !fs_hidden && cur_swap == 0 {
-                        if near_tb {
-                            lower_overlay_below_taskbar();
-                        } else if (events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 12 == 0 {
+                        if (events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 12 == 0 {
                             raise_overlay_topmost();
                         }
+                    }
+
+                    // Refresh focused text-input state off-hook when Text Input Only mode is enabled
+                    if TYPING_RHYTHM_ON.load(Ordering::Relaxed) && TYPING_MODE.load(Ordering::Relaxed) == 1 {
+                        if ticks % 8 == 0 || (events & EVT_LEFT_DOWN) != 0 {
+                            if uia_probe.is_none() {
+                                uia_probe = Some(UiaProbe::new());
+                            }
+                            if let Some(p) = uia_probe.as_ref() {
+                                FOCUSED_IS_TEXT_INPUT.store(p.is_focused_text_input(), Ordering::Relaxed);
+                            }
+                        }
+                    } else if uia_probe.is_some() {
+                        uia_probe = None;
+                        FOCUSED_IS_TEXT_INPUT.store(false, Ordering::Relaxed);
                     }
 
                     // Poll Windows shell overlays (~64ms) & fullscreen game/video (~256ms)
@@ -951,9 +1149,6 @@ mod imp {
                         if let Some(expired) = crate::keep_awake::tick_and_check_expired() {
                             let _ = app.emit("feed-state", expired);
                         }
-                        let (ah, edge, _) = taskbar_info();
-                        tb_autohide = ah;
-                        tb_edge = edge;
                         let b = overlay_bounds();
                         if b != last_bounds {
                             last_bounds = b;
@@ -1028,7 +1223,7 @@ mod imp {
     pub fn raise_overlay_topmost() {}
     pub fn force_emit_cursor() {}
     pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _shell_cursor_mode: &str, _fur_theme: &str, _auto_hide_fullscreen: bool) {}
-    pub fn set_companion_flags(_typing_rhythm: bool, _window_perch: bool, _music_bounce: bool) {}
+    pub fn set_companion_flags(_typing_rhythm: bool, _typing_mode: &str, _window_perch: bool, _music_bounce: bool) {}
     pub fn restore_os_cursor() {}
     pub fn start(_app: AppHandle, _sf: f64, _on_hotkey: impl Fn(isize) + Send + Sync + 'static) {}
     pub fn stop() {}

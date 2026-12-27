@@ -113,14 +113,14 @@ body.overlay-body {
 /* Razor-thin minimalist impact ticks (no thick white borders, no shuttlecock fan!) */
 .cat-impact-tick {
   position: fixed;
-  width: 7.5px;
-  height: 1.7px;
+  width: 6.5px;
+  height: 1.5px;
   border-radius: 999px;
-  background: rgba(24, 24, 28, 0.78);
-  box-shadow: 0 0 1.5px rgba(255, 255, 255, 0.7);
+  background: rgba(24, 24, 28, 0.72);
+  box-shadow: 0 0 1px rgba(255, 255, 255, 0.75);
   transform-origin: center;
   will-change: transform, opacity;
-  animation: catImpactTick 0.22s cubic-bezier(0.18, 0.9, 0.32, 1) forwards;
+  animation: catImpactTick 0.21s cubic-bezier(0.18, 0.9, 0.32, 1) forwards;
 }
 
 @keyframes catImpactTick {
@@ -139,6 +139,31 @@ body.overlay-body {
 }
 
 /* Optional subtle dot specks for 'Halus' FX preset */
+.cat-impact-puff {
+  position: fixed;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, rgba(255, 252, 246, 0.88), rgba(226, 222, 216, 0.46));
+  box-shadow: 0 1px 3px rgba(32, 28, 36, 0.14);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: catImpactPuff 0.28s cubic-bezier(0.22, 0.88, 0.34, 1) forwards;
+}
+
+@keyframes catImpactPuff {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  22% {
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1.0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--pdx)), calc(-50% + var(--pdy))) scale(1.75);
+  }
+}
+
 .cat-soft-dot {
   position: fixed;
   width: 3px;
@@ -1212,7 +1237,20 @@ body.settings-body {
   color: var(--nm-mint);
 }
 
-/* Visual 3D Animal Thumbnail Grid — Soft Porcelain Pillows! */
+/* Visual Live 3D Animal Grid — Soft Porcelain Pillows! */
+.kc-pet-grid-wrap {
+  position: relative;
+}
+
+.kc-pet-live-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
 .kc-pet-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1235,7 +1273,8 @@ body.settings-body {
 }
 
 .kc-pet-card:hover {
-  transform: translateY(-2px) scale(1.04);
+  border-color: rgba(255, 142, 110, 0.32);
+  background: #fff9f6;
 }
 
 .kc-pet-card.is-active {
@@ -1265,6 +1304,7 @@ body.settings-body {
   left: 50%;
   transform: translateX(-50%) translateY(5px);
   opacity: 0;
+  z-index: 2;
   font-size: 9.5px;
   font-weight: 800;
   white-space: nowrap;
@@ -1287,6 +1327,15 @@ body.settings-body {
   font-weight: 700;
   color: var(--nm-muted);
   margin: 13px 0 7px;
+}
+
+.kc-subpanel {
+  margin: 4px 0 10px 10px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: #f5f3f7;
+  box-shadow: inset 2px 2px 6px rgba(154, 146, 166, 0.18), inset -2px -2px 6px rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.72);
 }
 .kc-label:first-child { margin-top: 0; }
 
