@@ -161,6 +161,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
   let trickClock = 0;
   let reactClock = 0;
   let scrollClock = 0;
+  // One-shot latch so slap impact FX pops EXACTLY ONCE per strike (never repeats during hold!)
+  let slapFxFired = false;
+  let lastSlapState = '';
+  let lastSlapTime = 0;
 
   const targets = new Map<string, { rx: number; ry: number; rz: number; sy: number; stretch: number }>();
   const hipsOffset = { x: 0, y: 0, z: 0 };
@@ -293,6 +297,15 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       const sTScroll = stateTime * scrollSpd;
       const sTTrick = stateTime * trickSpd;
       const sTReact = stateTime * reactSpd;
+      if (state === 'left_paw' || state === 'right_paw' || state === 'both_paws') {
+        if (state !== lastSlapState || stateTime + 0.01 < lastSlapTime) slapFxFired = false;
+        lastSlapState = state;
+        lastSlapTime = stateTime;
+      } else {
+        slapFxFired = false;
+        lastSlapState = '';
+        lastSlapTime = 0;
+      }
       clearTargets();
 
       // Silky damped spring tail physics (no twitching!)
@@ -449,7 +462,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setT('Head', -0.04 + 0.12 * snap, sgn * 0.05 * snap, sgn * 0.03 * snap);
           setT('Ear_L', -0.06 + 0.10 * snap);
           setT('Ear_R', -0.06 + 0.10 * snap);
-          if (k > 0.35) impactFx = isL ? 'left' : 'right';
+          if (k > 0.72 && !slapFxFired) {
+            slapFxFired = true;
+            impactFx = isL ? 'left' : 'right';
+          }
         } else if (stateTime < up + down + hold) {
           // 3) Sticky floor-contact hold with subtle press settle before releasing!
           const hp = clamp((stateTime - up - down) / hold, 0, 1);
@@ -464,7 +480,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setT('Head', 0.08, sgn * 0.05, sgn * 0.03);
           setT('Ear_L', 0.04);
           setT('Ear_R', 0.04);
-          impactFx = isL ? 'left' : 'right';
+          if (!slapFxFired) {
+            slapFxFired = true;
+            impactFx = isL ? 'left' : 'right';
+          }
         } else {
           // 4) Smooth return to standing rest
           const p = clamp((stateTime - up - down - hold) / ret, 0, 1);
@@ -509,7 +528,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           targetSquash = 1.0 - 0.07 * snap;
           setT('Spine_02', -0.05 + 0.14 * snap);
           setT('Head', -0.04 + 0.12 * snap);
-          if (k > 0.35) impactFx = 'both';
+          if (k > 0.72 && !slapFxFired) {
+            slapFxFired = true;
+            impactFx = 'both';
+          }
         } else if (stateTime < up + down + hold) {
           setT('FL_Up_L', -0.66, 0, -0.08, undefined, 1.30);
           setT('FL_Low_L', 0.04);
@@ -519,7 +541,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           targetSquash = 0.93;
           setT('Spine_02', 0.09);
           setT('Head', 0.08);
-          impactFx = 'both';
+          if (!slapFxFired) {
+            slapFxFired = true;
+            impactFx = 'both';
+          }
         } else {
           const p = clamp((stateTime - up - down - hold) / ret, 0, 1);
           const rem = Math.pow(1 - p, 2);
@@ -570,26 +595,38 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.06);
         if (u > 0.16 && u < 0.84) impactFx = 'whip';
       } else if (state === 'drag_grab') {
-        // Clean steady play-bow drag pose — rotates smoothly in FULL 360° along cursor direction!
-        const tug = Math.sin(dragClock * 7.5) * 0.032;
-        const tailWag = Math.sin(dragClock * 6.5) * 0.22;
-        dampRate = 14 * dragSpd;
-        hipsOffset.y = 0.03 + tug * 0.25;
-        targetSquash = 0.96;
-        setT('Hips', 0.24);
-        setT('Spine_01', 0.14);
+        // Play-bow drag pose: front paws reach straight forward while HIND LEGS actively walk/scramble!
+        const strideRate = speed > 20 ? clamp(speed / 190, 0.75, 1.55) : 0.95;
+        const pL = dragClock * 9.5 * strideRate;
+        const pR = pL + Math.PI;
+        const swL = Math.sin(pL);
+        const liftL = Math.max(0, Math.cos(pL));
+        const swR = Math.sin(pR);
+        const liftR = Math.max(0, Math.cos(pR));
+        const bounce = Math.abs(Math.sin(pL)) * 0.036;
+        const hipSway = Math.sin(pL) * 0.09;
+        const tug = Math.sin(dragClock * 7.5) * 0.03;
+        const tailWag = Math.sin(dragClock * 8.2) * 0.28;
+        dampRate = 16 * dragSpd;
+        hipsOffset.y = 0.025 + bounce;
+        targetSquash = 0.94 + bounce * 0.9;
+        setT('Hips', 0.22, hipSway, -hipSway * 0.45);
+        setT('Spine_01', 0.14, -hipSway * 0.35, hipSway * 0.3);
         setT('Spine_02', -0.06);
-        setT('Head', -0.22);
+        setT('Head', -0.22 + bounce * 0.6, 0, -hipSway * 0.2);
         setT('Ear_L', -0.10, 0, -0.05);
         setT('Ear_R', -0.10, 0, 0.05);
-        // Front paws extended smoothly forward gripping the drag vector!
+        // Front paws extended forward gripping the drag vector
         setT('FL_Up_L', -1.36 + tug, 0, -0.08, undefined, 1.18);
         setT('FL_Low_L', 0.14);
         setT('FL_Up_R', -1.36 - tug, 0, 0.08, undefined, 1.18);
         setT('FL_Low_R', 0.14);
-        setT('BL_Up_L', 0.12);
-        setT('BL_Up_R', 0.12);
-        setTailWave(0.14, 3.0, 0.18, dragClock, tailWag * 0.5, 0.9);
+        // Hind legs actively walking/pushing in alternating diagonal steps!
+        setT('BL_Up_L', 0.06 - swL * 0.64 - liftL * 0.20);
+        setT('BL_Low_L', -liftL * 0.72);
+        setT('BL_Up_R', 0.06 - swR * 0.64 - liftR * 0.20);
+        setT('BL_Low_R', -liftR * 0.72);
+        setTailWave(0.14, 3.6, 0.22, dragClock, tailWag * 0.55, 0.95);
         setEyes(1.06);
       } else if (state === 'loading') {
         // Exact reference "Load" pose: neat upright sit + curious head circle + forehead spinner!

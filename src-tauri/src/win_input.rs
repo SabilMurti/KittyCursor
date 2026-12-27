@@ -1101,16 +1101,25 @@ mod imp {
                             }
                         }
 
-                        // Optional privacy-safe audio peak meter (reads ONLY a single f32 peak every ~64ms!)
+                        // Optional privacy-safe audio peak meter (reads MAX peak across ALL active render endpoints!)
                         if !is_fs && MUSIC_BOUNCE_ON.load(Ordering::Relaxed) {
-                            if peak_meter.is_none() {
+                            // Refresh device list periodically (~5s) to catch Voicemeeter / headset hot-swaps
+                            if peak_meter.is_none() || ticks % 320 == 0 {
                                 peak_meter = crate::audio_meter::PeakMeter::open().ok();
                             }
                             if let Some(m) = peak_meter.as_ref() {
-                                if let Ok(p) = m.peak() {
-                                    if (p - last_peak).abs() > 0.025 || (p < 0.01 && last_peak >= 0.01) {
-                                        last_peak = p;
-                                        let _ = app.emit_to("overlay", "audio-peak", p);
+                                match m.peak() {
+                                    Ok(p) => {
+                                        if (p - last_peak).abs() > 0.02
+                                            || (p < 0.01 && last_peak >= 0.01)
+                                            || (p > 0.01 && ticks % 16 == 0)
+                                        {
+                                            last_peak = p;
+                                            let _ = app.emit_to("overlay", "audio-peak", p);
+                                        }
+                                    }
+                                    Err(_) => {
+                                        peak_meter = None;
                                     }
                                 }
                             }

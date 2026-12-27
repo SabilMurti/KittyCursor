@@ -166,7 +166,7 @@ export const DEFAULT_SETTINGS: CatSettings = {
   typingRhythm: true,
   typingMode: 'any_key',
   typingMinKeys: 1,
-  windowPerch: true,
+  windowPerch: false,
   musicBounce: false,
   pomodoroEnabled: false,
   pomodoroMins: 25,

@@ -1,4 +1,6 @@
 //! Privacy-safe Windows Core Audio peak meter (reads ONLY a single 0.0..=1.0 f32 volume peak).
+//! Reads the MAX peak across ALL active render endpoints so Voicemeeter, Bluetooth, USB DACs,
+//! HDMI, and separate Default Communication/Multimedia devices always drive Music Beat Bounce!
 //! Zero audio recording, zero sample buffers, zero external crates.
 
 #[cfg(windows)]
@@ -37,6 +39,8 @@ mod imp {
     const COINIT_MULTITHREADED: u32 = 0x0;
     const E_RENDER: u32 = 0;
     const E_CONSOLE: u32 = 0;
+    const E_MULTIMEDIA: u32 = 1;
+    const DEVICE_STATE_ACTIVE: u32 = 0x1;
     const RPC_E_CHANGED_MODE: i32 = -2147417850; // 0x80010106
 
     #[link(name = "ole32")]
@@ -64,8 +68,31 @@ mod imp {
         }
     }
 
+    unsafe fn activate_meter(device: *mut c_void) -> *mut c_void {
+        if device.is_null() {
+            return ptr::null_mut();
+        }
+        let dev_vtbl = (*(device as *const ComObj)).vtbl;
+        let activate: extern "system" fn(
+            *mut c_void,
+            *const Guid,
+            u32,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> i32 = std::mem::transmute(*dev_vtbl.add(3));
+        let mut meter: *mut c_void = ptr::null_mut();
+        let hr = activate(
+            device,
+            &IID_IAUDIO_METER_INFORMATION,
+            CLSCTX_ALL,
+            ptr::null_mut(),
+            &mut meter,
+        );
+        if hr >= 0 && !meter.is_null() { meter } else { ptr::null_mut() }
+    }
+
     pub struct PeakMeter {
-        meter: *mut c_void,
+        meters: Vec<*mut c_void>,
     }
 
     unsafe impl Send for PeakMeter {}
@@ -90,66 +117,93 @@ mod imp {
                     return Err(format!("CoCreateInstance failed: 0x{:08x}", hr as u32));
                 }
 
-                // IMMDeviceEnumerator::GetDefaultAudioEndpoint = vtable slot 4
                 let enum_vtbl = (*(enumerator as *const ComObj)).vtbl;
-                let get_default: extern "system" fn(
-                    *mut c_void,
-                    u32,
-                    u32,
-                    *mut *mut c_void,
-                ) -> i32 = std::mem::transmute(*enum_vtbl.add(4));
-                let mut device: *mut c_void = ptr::null_mut();
-                let hr_dev = get_default(enumerator, E_RENDER, E_CONSOLE, &mut device);
+                let mut meters: Vec<*mut c_void> = Vec::new();
+
+                // 1. Enumerate ALL active render endpoints (catches Voicemeeter, USB, BT, HDMI, Speakers!)
+                let enum_endpoints: extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32 =
+                    std::mem::transmute(*enum_vtbl.add(3));
+                let mut collection: *mut c_void = ptr::null_mut();
+                if enum_endpoints(enumerator, E_RENDER, DEVICE_STATE_ACTIVE, &mut collection) >= 0 && !collection.is_null() {
+                    let col_vtbl = (*(collection as *const ComObj)).vtbl;
+                    let get_count: extern "system" fn(*mut c_void, *mut u32) -> i32 =
+                        std::mem::transmute(*col_vtbl.add(3));
+                    let get_item: extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
+                        std::mem::transmute(*col_vtbl.add(4));
+                    let mut count: u32 = 0;
+                    if get_count(collection, &mut count) >= 0 {
+                        let limit = count.min(12);
+                        for idx in 0..limit {
+                            let mut dev: *mut c_void = ptr::null_mut();
+                            if get_item(collection, idx, &mut dev) >= 0 && !dev.is_null() {
+                                let m = activate_meter(dev);
+                                release(dev);
+                                if !m.is_null() {
+                                    meters.push(m);
+                                }
+                            }
+                        }
+                    }
+                    release(collection);
+                }
+
+                // 2. Fallback to default eMultimedia / eConsole if collection returned none
+                if meters.is_empty() {
+                    let get_default: extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32 =
+                        std::mem::transmute(*enum_vtbl.add(4));
+                    for role in [E_MULTIMEDIA, E_CONSOLE] {
+                        let mut device: *mut c_void = ptr::null_mut();
+                        if get_default(enumerator, E_RENDER, role, &mut device) >= 0 && !device.is_null() {
+                            let m = activate_meter(device);
+                            release(device);
+                            if !m.is_null() {
+                                meters.push(m);
+                            }
+                        }
+                    }
+                }
+
                 release(enumerator);
-                if hr_dev < 0 || device.is_null() {
-                    return Err(format!("GetDefaultAudioEndpoint failed: 0x{:08x}", hr_dev as u32));
+                if meters.is_empty() {
+                    return Err("No active audio render endpoints found".to_string());
                 }
-
-                // IMMDevice::Activate = vtable slot 3
-                let dev_vtbl = (*(device as *const ComObj)).vtbl;
-                let activate: extern "system" fn(
-                    *mut c_void,
-                    *const Guid,
-                    u32,
-                    *mut c_void,
-                    *mut *mut c_void,
-                ) -> i32 = std::mem::transmute(*dev_vtbl.add(3));
-                let mut meter: *mut c_void = ptr::null_mut();
-                let hr_act = activate(
-                    device,
-                    &IID_IAUDIO_METER_INFORMATION,
-                    CLSCTX_ALL,
-                    ptr::null_mut(),
-                    &mut meter,
-                );
-                release(device);
-                if hr_act < 0 || meter.is_null() {
-                    return Err(format!("IMMDevice::Activate failed: 0x{:08x}", hr_act as u32));
-                }
-
-                Ok(Self { meter })
+                Ok(Self { meters })
             }
         }
 
         pub fn peak(&self) -> Result<f32, String> {
             unsafe {
-                // IAudioMeterInformation::GetPeakValue = vtable slot 3
-                let vtbl = (*(self.meter as *const ComObj)).vtbl;
-                let get_peak: extern "system" fn(*mut c_void, *mut f32) -> i32 =
-                    std::mem::transmute(*vtbl.add(3));
-                let mut val: f32 = 0.0;
-                let hr = get_peak(self.meter, &mut val);
-                if hr < 0 {
-                    return Err(format!("GetPeakValue failed: 0x{:08x}", hr as u32));
+                let mut max_val: f32 = 0.0;
+                let mut ok_any = false;
+                for &m in &self.meters {
+                    if m.is_null() {
+                        continue;
+                    }
+                    let vtbl = (*(m as *const ComObj)).vtbl;
+                    let get_peak: extern "system" fn(*mut c_void, *mut f32) -> i32 =
+                        std::mem::transmute(*vtbl.add(3));
+                    let mut val: f32 = 0.0;
+                    if get_peak(m, &mut val) >= 0 && val.is_finite() {
+                        ok_any = true;
+                        let c = val.clamp(0.0, 1.0);
+                        if c > max_val {
+                            max_val = c;
+                        }
+                    }
                 }
-                Ok(if val.is_finite() { val.clamp(0.0, 1.0) } else { 0.0 })
+                if !ok_any {
+                    return Err("All audio peak meters returned errors".to_string());
+                }
+                Ok(max_val)
             }
         }
     }
 
     impl Drop for PeakMeter {
         fn drop(&mut self) {
-            unsafe { release(self.meter) };
+            for m in self.meters.drain(..) {
+                unsafe { release(m) };
+            }
         }
     }
 }

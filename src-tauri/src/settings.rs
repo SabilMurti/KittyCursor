@@ -131,7 +131,7 @@ impl Default for CatSettings {
             typing_rhythm: true,
             typing_mode: "any_key".to_string(),
             typing_min_keys: 1,
-            window_perch: true,
+            window_perch: false,
             music_bounce: false,
             pomodoro_enabled: false,
             pomodoro_mins: 25.0,

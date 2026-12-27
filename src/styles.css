@@ -138,15 +138,74 @@ body.overlay-body {
   }
 }
 
-/* Optional subtle dot specks for 'Halus' FX preset */
+/* Optional subtle dot specks & 4-point sparkles for 'Soft' FX preset */
+.cat-impact-ring {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 250, 240, 0.9);
+  box-shadow: 0 0 0 1px rgba(28, 24, 30, 0.34);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: catImpactRing 0.25s cubic-bezier(0.16, 0.88, 0.32, 1) forwards;
+}
+
+.cat-impact-ring.is-heavy {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+}
+
+@keyframes catImpactRing {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.15);
+  }
+}
+
 .cat-impact-puff {
   position: fixed;
   border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, rgba(255, 252, 246, 0.88), rgba(226, 222, 216, 0.46));
-  box-shadow: 0 1px 3px rgba(32, 28, 36, 0.14);
+  background: radial-gradient(circle at 40% 35%, rgba(255, 252, 246, 0.9), rgba(226, 222, 216, 0.5));
+  box-shadow: 0 1px 3px rgba(32, 28, 36, 0.16);
   pointer-events: none;
   will-change: transform, opacity;
-  animation: catImpactPuff 0.28s cubic-bezier(0.22, 0.88, 0.34, 1) forwards;
+  animation: catImpactPuff 0.3s cubic-bezier(0.22, 0.88, 0.34, 1) forwards;
+}
+
+.cat-drag-puff {
+  opacity: 0.72;
+  background: radial-gradient(circle at 40% 35%, rgba(255, 252, 246, 0.82), rgba(214, 210, 204, 0.38));
+}
+
+.cat-sparkle-star {
+  position: fixed;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.7));
+  will-change: transform, opacity;
+  animation: catSparkleStar 0.36s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+@keyframes catSparkleStar {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+  }
+  30% {
+    opacity: 0.95;
+    transform: translate(calc(-50% + var(--dx) * 0.45), calc(-50% + var(--dy) * 0.45)) scale(1.05) rotate(25deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.25) rotate(75deg);
+  }
 }
 
 @keyframes catImpactPuff {
@@ -218,15 +277,15 @@ body.overlay-body {
 @keyframes catWhipLine {
   0% {
     opacity: 0;
-    transform: translate(-50%, 4px) scaleX(var(--dir)) rotate(20deg) scale(0.7);
+    transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) scaleX(var(--dir)) rotate(24deg) scale(0.65);
   }
   40% {
-    opacity: 0.8;
-    transform: translate(-50%, -6px) scaleX(var(--dir)) rotate(-12deg) scale(1);
+    opacity: 0.85;
+    transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) scaleX(var(--dir)) rotate(-10deg) scale(1.05);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -16px) scaleX(var(--dir)) rotate(-32deg) scale(0.7);
+    transform: translate(-50%, -58%) rotate(var(--rot, 0deg)) scaleX(var(--dir)) rotate(-34deg) scale(0.7);
   }
 }
 

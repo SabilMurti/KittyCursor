@@ -241,6 +241,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let accessoryCtrl: CatAccessoryController | null = null;
       let boneViz: ReturnType<typeof createColoredSkeletonLines> | null = null;
       let glbGroup: THREE.Group | null = null;
+      let pawBoneL: THREE.Object3D | null = null;
+      let pawBoneR: THREE.Object3D | null = null;
       let activePet3D: ProceduralPet3DResult | null = null;
       let animeMatRef: THREE.ShaderMaterial | null = null;
       let hullMatRef: THREE.ShaderMaterial | null = null;
@@ -280,6 +282,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let wasSleeping = false;
       let lastScrollTime = 0;
       let lastImpactAt = 0;
+      let lastDragDustAt = 0;
       let isLeftHeld = false;
       let dragDist = 0;
       let lastRenderAt = 0;
@@ -491,6 +494,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             const eyeBones: THREE.Bone[] = [];
             let headBone: THREE.Bone | null = null;
             let spineBone: THREE.Bone | null = null;
+            pawBoneL = null;
+            pawBoneR = null;
             root.traverse((obj) => {
               if (obj instanceof THREE.Mesh) {
                 obj.frustumCulled = false;
@@ -508,6 +513,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
                 if (obj.name === 'Eye_L' || obj.name === 'Eye_R') eyeBones.push(obj);
                 if (obj.name === 'Head') headBone = obj;
                 if (obj.name === 'Spine_02') spineBone = obj;
+                if (obj.name === 'FL_Low_L') pawBoneL = obj;
+                if (obj.name === 'FL_Low_R') pawBoneR = obj;
               }
             });
 
@@ -635,13 +642,13 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         return Math.max(180, Math.round(baseMs / (s.global * s[cat])));
       };
 
-      const spawnImpactBurst = (cx: number, cy: number, kind: 'left' | 'right' | 'both' | 'scratch' | 'whip') => {
+      const spawnImpactBurst = (cx: number, cy: number, kind: 'left' | 'right' | 'both' | 'scratch' | 'whip' | 'drag_dust' | 'pounce') => {
         const fx = activeFxStyle();
         if (!fxLayer || fx === 'off' || activeFxCount >= MAX_FX_NODES) return;
         const now = performance.now();
-        const minGap = kind === 'left' || kind === 'right' || kind === 'both' ? 115 : 150;
-        if (now - lastImpactAt < minGap) return;
-        lastImpactAt = now;
+        const minGap = kind === 'drag_dust' ? 190 : 120;
+        if (now - lastImpactAt < minGap && kind !== 'drag_dust') return;
+        if (kind !== 'drag_dust') lastImpactAt = now;
 
         const addFx = (parent: HTMLElement, el: HTMLElement, ms: number) => {
           activeFxCount++;
@@ -652,70 +659,110 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           }, ms);
         };
 
-        if (kind === 'left' || kind === 'right' || kind === 'both') {
-          const tickCount = kind === 'both' ? 5 : 3;
-          const baseAngles =
-            kind === 'both'
-              ? [-145, -110, -70, -35, 35]
-              : kind === 'left'
-                ? [-150, -118, -86]
-                : [-94, -62, -30];
-          const dist = kind === 'both' ? 10 : 8;
-          for (let i = 0; i < tickCount; i++) {
-            const ang = (baseAngles[i] * Math.PI) / 180;
-            const r = kind === 'both' ? 15 : 12;
+        const sc = settings.scale;
+        // Strike direction vector outward from pet center toward the exact paw contact point!
+        const vx = cx - posX;
+        const vy = cy - posY;
+        const hasVec = Math.hypot(vx, vy) > 4;
+        const strikeRad = hasVec ? Math.atan2(vy, vx) : Math.atan2(Math.cos(facingYaw), Math.sin(facingYaw));
+        const strikeDeg = (strikeRad * 180) / Math.PI;
+        const ax = cx;
+        const ay = cy;
+
+        if (kind === 'drag_dust') {
+          const dust = document.createElement('div');
+          dust.className = 'cat-impact-puff cat-drag-puff';
+          const sz = 6 + Math.random() * 4;
+          const driftRad = strikeRad + Math.PI + (Math.random() - 0.5) * 0.7;
+          dust.style.width = `${sz.toFixed(1)}px`;
+          dust.style.height = `${sz.toFixed(1)}px`;
+          dust.style.left = `${cx.toFixed(1)}px`;
+          dust.style.top = `${cy.toFixed(1)}px`;
+          dust.style.setProperty('--pdx', `${(Math.cos(driftRad) * 14).toFixed(1)}px`);
+          dust.style.setProperty('--pdy', `${(Math.sin(driftRad) * 7 - 5).toFixed(1)}px`);
+          addFx(fxLayer, dust, 320);
+          return;
+        }
+
+        if (kind === 'left' || kind === 'right' || kind === 'both' || kind === 'pounce') {
+          const heavy = kind === 'both' || kind === 'pounce';
+          // 1. Delicate expanding hairline shockwave ring at the exact paw contact point
+          const ring = document.createElement('div');
+          ring.className = heavy ? 'cat-impact-ring is-heavy' : 'cat-impact-ring';
+          ring.style.left = `${ax.toFixed(1)}px`;
+          ring.style.top = `${ay.toFixed(1)}px`;
+          addFx(fxLayer, ring, 260);
+
+          // 2. Dynamic radial impact ticks rotated to follow the strike direction (360°!)
+          const tickCount = heavy ? 6 : 4;
+          const spreadDeg = heavy ? 300 : 120;
+          const dist = heavy ? 13 : 9.5;
+          for (let i = 0; i < tickCount && activeFxCount < MAX_FX_NODES; i++) {
+            const rel = tickCount > 1 ? -spreadDeg / 2 + (i / (tickCount - 1)) * spreadDeg : 0;
+            const deg = heavy ? i * 60 - 15 : strikeDeg + rel * 0.78;
+            const ang = (deg * Math.PI) / 180;
+            const r = heavy ? 15 : 11;
             const el = document.createElement('div');
             el.className = 'cat-impact-tick';
-            el.style.left = `${(cx + Math.cos(ang) * r).toFixed(1)}px`;
-            el.style.top = `${(cy + Math.sin(ang) * r).toFixed(1)}px`;
-            el.style.setProperty('--ang', `${baseAngles[i]}deg`);
+            el.style.left = `${(ax + Math.cos(ang) * r).toFixed(1)}px`;
+            el.style.top = `${(ay + Math.sin(ang) * r).toFixed(1)}px`;
+            el.style.setProperty('--ang', `${deg.toFixed(1)}deg`);
             el.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(1)}px`);
             el.style.setProperty('--dy', `${(Math.sin(ang) * dist).toFixed(1)}px`);
             addFx(fxLayer, el, 210);
           }
-          // Subtle cute cartoon dust/smoke puffs drifting sideways from under the paw!
-          const puffCount = kind === 'both' ? 4 : 3;
+
+          // 3. Single crisp cartoon pop puff cluster beneath the paw (never repeated!)
+          const puffCount = heavy ? 3 : 2;
           for (let i = 0; i < puffCount && activeFxCount < MAX_FX_NODES; i++) {
             const puff = document.createElement('div');
             puff.className = 'cat-impact-puff';
-            const spread = kind === 'both' ? (i - 1.5) * 14 : (i - 1) * 11;
-            const sz = 7 + (i % 2) * 3.5;
-            puff.style.width = `${sz}px`;
-            puff.style.height = `${sz}px`;
-            puff.style.left = `${(cx + spread * 0.45).toFixed(1)}px`;
-            puff.style.top = `${(cy + 2).toFixed(1)}px`;
-            puff.style.setProperty('--pdx', `${(spread * 1.15).toFixed(1)}px`);
-            puff.style.setProperty('--pdy', `${(-5 - (i % 2) * 4).toFixed(1)}px`);
+            const spread = (i - (puffCount - 1) / 2) * (heavy ? 16 : 14);
+            const sz = (heavy ? 8.5 : 7) + (i % 2) * 3;
+            puff.style.width = `${sz.toFixed(1)}px`;
+            puff.style.height = `${sz.toFixed(1)}px`;
+            puff.style.left = `${(ax + spread * 0.35).toFixed(1)}px`;
+            puff.style.top = `${(ay + 1).toFixed(1)}px`;
+            puff.style.setProperty('--pdx', `${(spread * 1.1).toFixed(1)}px`);
+            puff.style.setProperty('--pdy', `${(-4 - (i % 2) * 3.5).toFixed(1)}px`);
             addFx(fxLayer, puff, 290);
           }
+
+          // 4. Optional delicate 4-point sparkles for 'Soft' FX preset
           if (fx === 'soft' && sparkleLayer && activeFxCount < MAX_FX_NODES) {
-            for (let i = 0; i < 2; i++) {
+            for (let i = 0; i < (heavy ? 3 : 2); i++) {
               const sp = document.createElement('div');
-              sp.className = 'cat-soft-dot';
-              const a = Math.random() * Math.PI * 2;
-              sp.style.left = `${cx.toFixed(1)}px`;
-              sp.style.top = `${cy.toFixed(1)}px`;
-              sp.style.background = SOFT_DOT_COLORS[i % SOFT_DOT_COLORS.length];
-              sp.style.setProperty('--dx', `${(Math.cos(a) * (12 + Math.random() * 10)).toFixed(1)}px`);
-              sp.style.setProperty('--dy', `${(Math.sin(a) * (12 + Math.random() * 10)).toFixed(1)}px`);
-              addFx(sparkleLayer, sp, 320);
+              sp.className = 'cat-sparkle-star';
+              const a = strikeRad + (Math.random() - 0.5) * 2.4;
+              const d = 14 + Math.random() * 14;
+              sp.style.left = `${ax.toFixed(1)}px`;
+              sp.style.top = `${ay.toFixed(1)}px`;
+              sp.style.color = SOFT_DOT_COLORS[i % SOFT_DOT_COLORS.length];
+              sp.style.setProperty('--dx', `${(Math.cos(a) * d).toFixed(1)}px`);
+              sp.style.setProperty('--dy', `${(Math.sin(a) * d - 4).toFixed(1)}px`);
+              sp.innerHTML = '<svg viewBox="0 0 12 12" width="10" height="10"><path d="M6 0L7.4 4.6L12 6L7.4 7.4L6 12L4.6 7.4L0 6L4.6 4.6Z" fill="currentColor"/></svg>';
+              addFx(sparkleLayer, sp, 360);
             }
           }
         } else if (kind === 'scratch') {
           const el = document.createElement('div');
           el.className = 'cat-scratch-arc';
-          el.style.left = `${(cx - 12).toFixed(1)}px`;
-          el.style.top = `${(cy - 10).toFixed(1)}px`;
+          el.style.left = `${(ax - 12).toFixed(1)}px`;
+          el.style.top = `${(ay - 10).toFixed(1)}px`;
           el.innerHTML = '<svg viewBox="0 0 28 24" width="22" height="19"><path d="M5 17 Q14 5 23 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 21 Q17 10 25 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/></svg>';
           addFx(fxLayer, el, 240);
         } else if (kind === 'whip') {
+          // Anchor tail whip arc dynamically behind the pet near its tail!
+          const tx = posX - Math.sin(facingYaw) * 26 * sc;
+          const ty = posY - Math.cos(facingYaw) * 18 * sc + 8 * sc;
           const el = document.createElement('div');
           el.className = 'cat-whip-line';
-          el.style.left = `${(cx - 12).toFixed(1)}px`;
-          el.style.top = `${(cy - 16).toFixed(1)}px`;
+          el.style.left = `${tx.toFixed(1)}px`;
+          el.style.top = `${ty.toFixed(1)}px`;
           el.style.setProperty('--dir', scrollDir >= 0 ? '1' : '-1');
-          el.innerHTML = '<svg viewBox="0 0 28 34" width="24" height="30"><path d="M5 30 Q24 18 11 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-          addFx(fxLayer, el, 270);
+          el.style.setProperty('--rot', `${((Math.sin(facingYaw) * 28) * (scrollDir >= 0 ? 1 : -1)).toFixed(1)}deg`);
+          el.innerHTML = '<svg viewBox="0 0 36 36" width="32" height="32"><path d="M6 30 Q30 18 14 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12 32 Q32 22 20 10" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.55"/></svg>';
+          addFx(fxLayer, el, 280);
         }
       };
 
@@ -739,7 +786,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         else if (st === 'tail_chase') { triggerAction('tail_chase', 2100); }
         else if (st === 'scratch_ear') { targetYaw = 0.48; triggerAction('scratch_ear', 1900); }
         else if (st === 'stalk') { targetYaw = 0.32; triggerAction('stalk', 1500); }
-        else if (st === 'pounce') { targetYaw = 0.52; catSfx.bothSlap(); triggerAction('pounce', scaledMs(700, 'tricks')); }
+        else if (st === 'pounce') { targetYaw = 0.52; catSfx.pounceWhoosh(); spawnImpactBurst(targetX, targetY, 'pounce'); triggerAction('pounce', scaledMs(700, 'tricks')); }
         else if (st === 'eat') { targetYaw = 0.38; triggerAction('eat', 2600); }
         else if (st === 'scroll_scratch' || st === 'scroll_tail_whip') {
           scrollDir = st === 'scroll_scratch' ? 1 : -1;
@@ -807,11 +854,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           }
           if (isLeftHeld) dragDist += moveDist;
 
-          if (Math.abs(dx) > 8) {
+          if (Math.abs(dx) > 16 && Math.abs(dy) < Math.abs(dx) * 0.95) {
             const dirX = Math.sign(dx);
             if (dirX !== prevDirX) {
-              petScore += Math.min(2.0, Math.abs(dx) / 14);
-              if (Math.abs(dx) > 46) dizzyScore += Math.min(3.5, Math.abs(dx) / 28);
+              petScore += Math.min(1.8, Math.abs(dx) / 18);
+              if (Math.abs(dx) > 50) dizzyScore += Math.min(3.5, Math.abs(dx) / 28);
               prevDirX = dirX;
             }
           }
@@ -819,14 +866,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             dizzyScore = 0;
             petScore = 0;
             triggerAction('spin_fall', scaledMs(1350, 'reactions'));
-          } else if (petScore * settings.petSensitivity > 4.0 && overrideState !== 'spin_fall' && !isLeftHeld) {
+          } else if (petScore * settings.petSensitivity > 5.8 && overrideState !== 'spin_fall' && !isLeftHeld) {
             if (now - lastPurrSfxAt > 950) {
               lastPurrSfxAt = now;
               catSfx.purr();
             }
             targetYaw = 0.35;
             triggerAction('purr_turn', scaledMs(1250, 'reactions'), false);
-            petScore = Math.min(petScore, 5.2);
+            petScore = Math.min(petScore, 6.2);
           }
 
           if (moveDist > 2.2 && overrideState !== 'purr_turn' && overrideState !== 'spin_fall') {
@@ -919,6 +966,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             typingHold = 1.0;
             typingSide = -typingSide;
             typingCount += 1;
+            catSfx.keyTap(typingSide);
             if (now - lastTypingBlinkAt > 260) {
               typingBlinkPulse = 1.0;
               lastTypingBlinkAt = now;
@@ -1209,9 +1257,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           curState = 'idle';
         }
 
-        // Always turn to face forward (never show back!) while resting or dancing to music
+        // Only turn to face forward after actually settling (never snap/blink forward on brief pauses!)
         const isRestPose = curState === 'stretch' || curState === 'sit' || curState === 'lie_down' || curState === 'sleep';
-        if (isMusicGrooving && !isLeftHeld && speed <= 65 && !overrideState) {
+        if (isMusicGrooving && !isLeftHeld && idleSecs > 1.5 && speed <= 24 && !overrideState) {
           targetYaw = 0.26;
         } else if (isRestPose && !isLeftHeld && !overrideState) {
           targetYaw =
@@ -1290,7 +1338,16 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         const yawDiff = shortestAngleDiff(facingYaw, targetYaw);
         facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
 
+        if (curState === 'drag_grab' && now - lastDragDustAt > (speed > 45 ? 165 : 260)) {
+          lastDragDustAt = now;
+          const bx = posX - Math.sin(facingYaw) * 26 * sc;
+          const by = posY - Math.cos(facingYaw) * 18 * sc + 16 * sc;
+          spawnImpactBurst(bx, by, 'drag_dust');
+          if (speed > 45) catSfx.dragStep();
+        }
         if (curState !== prevState) {
+          if (curState === 'stretch' && prevState !== 'stretch') catSfx.stretchSigh();
+          if (curState === 'purr_turn' && prevState !== 'purr_turn') catSfx.happyChirp();
           prevState = curState;
           stateStartedAt = now;
         }
@@ -1346,15 +1403,33 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             keyboard3D.update(dt, typingHold, typingTap, typingSide, settings.outlineStyle !== 'none', kbThick);
             const sy = res.squash;
             const sxz = 1 / Math.sqrt(Math.max(0.55, sy));
-            if (res.impactFx && (res.impactFx === 'left' || res.impactFx === 'right' || res.impactFx === 'both')) {
-              spawnImpactBurst(targetX, targetY, res.impactFx);
-            }
             applyEyeMood(res.eyeMood, normalEyeMeshes, happyEyeMeshes, sleepEyeMeshes, dizzyEyeMeshes);
             catRoot.scale.set(sxz, sy, sxz);
             catRoot.rotation.y = facingYaw;
             const tiltMult = curState === 'purr_turn' || curState === 'spin_fall' ? 0 : settings.tiltStrength;
             catRoot.rotation.z = Math.max(-0.20, Math.min(0.20, -yawDiff * 0.14 - velX * 0.00012)) * tiltMult;
             catRoot.rotation.x = Math.max(-0.14, Math.min(0.14, velY * 0.00010)) * tiltMult;
+            if (res.impactFx && (res.impactFx === 'left' || res.impactFx === 'right' || res.impactFx === 'both')) {
+              // Project cached 3D paw bone onto screen coords (zero per-slap traversal!)
+              catRoot.updateMatrixWorld(true);
+              const projectBone = (bone: THREE.Object3D | null): { x: number; y: number } | null => {
+                if (!bone) return null;
+                const v = new THREE.Vector3();
+                bone.getWorldPosition(v);
+                v.project(camera);
+                return { x: posX + v.x * (sizePx / 2), y: posY - v.y * (sizePx / 2) + 4 * sc };
+              };
+              let fxPos: { x: number; y: number } | null = null;
+              if (res.impactFx === 'left') fxPos = projectBone(pawBoneL);
+              else if (res.impactFx === 'right') fxPos = projectBone(pawBoneR);
+              else {
+                const pl = projectBone(pawBoneL);
+                const pr = projectBone(pawBoneR);
+                if (pl && pr) fxPos = { x: (pl.x + pr.x) / 2, y: (pl.y + pr.y) / 2 };
+                else fxPos = pl ?? pr;
+              }
+              spawnImpactBurst(fxPos ? fxPos.x : posX, fxPos ? fxPos.y : posY + 12 * sc, res.impactFx);
+            }
             const shScale = Math.max(0.62, 1.0 - res.shadowLift * 0.85);
             mainShadow.scale.set(shScale, shScale, 1);
             mainShadowMat.opacity = Math.max(0.28, 0.72 * Math.exp(-res.shadowLift * 2.4));

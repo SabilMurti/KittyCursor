@@ -139,7 +139,7 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 
 function ToggleRow({
   label,
@@ -478,6 +478,7 @@ export const SettingsApp: React.FC = () => {
               )}
               <div className="kc-sliders">
                 <SliderRow label="Size" valueLabel={`${Math.round(settings.scale * 100)}%`} min={0.35} max={1.6} step={0.05} value={settings.scale} onChange={(v) => patch({ scale: v })} />
+                <SliderRow label="Cursor Offset" valueLabel={`${Math.round(settings.offsetPx)}px`} min={0} max={48} step={2} value={settings.offsetPx} onChange={(v) => patch({ offsetPx: v })} />
                 <SliderRow label="Opacity" valueLabel={`${Math.round(settings.opacity * 100)}%`} min={0.35} max={1} step={0.05} value={settings.opacity} onChange={(v) => patch({ opacity: v })} />
               </div>
             </section>
@@ -620,7 +621,9 @@ export const SettingsApp: React.FC = () => {
                   </div>
                   <span className="kc-hint" style={{ marginTop: 6, marginBottom: 0 }}>
                     {settings.restPosition === 'cursor'
-                      ? 'Stretches and naps right where your mouse stops.'
+                      ? settings.windowPerch
+                        ? 'Window Perching is ON — rests on the active window top-right bar instead of Here.'
+                        : 'Stretches and naps right where your mouse stops.'
                       : 'Trots to the chosen screen corner, stretches facing you, then naps.'}
                   </span>
                 </div>
@@ -662,7 +665,7 @@ export const SettingsApp: React.FC = () => {
                   </span>
                 </div>
               )}
-              <ToggleRow label="Window Perching" desc="Rests along top edge of active windows" checked={settings.windowPerch} onChange={() => patch({ windowPerch: !settings.windowPerch })} />
+              <ToggleRow label="Window Perching" desc="When idle, trots to active window top-right bar (overrides Here)" checked={settings.windowPerch} onChange={() => patch({ windowPerch: !settings.windowPerch })} />
               <ToggleRow label="Music Beat Bounce" desc="Subtle bounce from system output peak" checked={settings.musicBounce} onChange={() => patch({ musicBounce: !settings.musicBounce })} />
               <ToggleRow label="Break Stretch Reminder" desc="Stretches every few minutes" checked={settings.pomodoroEnabled} onChange={() => patch({ pomodoroEnabled: !settings.pomodoroEnabled })} />
               {settings.pomodoroEnabled && (
