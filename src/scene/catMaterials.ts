@@ -206,6 +206,35 @@ export function createStickerHullMaterial(thickness = 0.044): THREE.ShaderMateri
   });
 }
 
+export function createRigidHullMaterial(thickness = 0.032, color = '#fbf5e9'): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uThickness: { value: thickness },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uThickness;
+      void main() {
+        vec3 p = position + normalize(normal) * uThickness;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
 export function createColoredSkeletonLines(root: THREE.Object3D) {
   const group = new THREE.Group();
   const pairs: Array<{ parent: THREE.Bone; child: THREE.Bone; line: THREE.Line }> = [];

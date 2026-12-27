@@ -64,8 +64,8 @@ const THEME_LABELS: Record<Exclude<FurTheme, 'custom'>, string> = {
   white: 'White',
 };
 const RENDERER_OPTS: Array<{ id: RendererMode; label: string }> = [
-  { id: 'sprite2d', label: '2D Animals' },
-  { id: '3d', label: '3D Cat' },
+  { id: '3d', label: '3D Pets' },
+  { id: 'sprite2d', label: '2D Beta' },
 ];
 const MODEL_OPTS: Array<{ id: FurStyle; label: string }> = [
   { id: 'fluffy', label: 'Fluffy 3D' },
@@ -333,26 +333,24 @@ export const PlaygroundApp: React.FC = () => {
             </div>
           </div>
 
-          {settings.rendererMode === 'sprite2d' && (
-            <div className="pg-section">
-              <span className="pg-label">Animal (12 Species)</span>
-              <div className="pg-pill-wrap">
-                {SPECIES_LIST.map((sp) => (
-                  <button
-                    key={sp.id}
-                    type="button"
-                    className={`pg-pill ${settings.species === sp.id ? 'is-active' : ''}`}
-                    onClick={() => patch({ species: sp.id })}
-                  >
-                    <span className="pg-swatch" style={{ background: sp.body }} />
-                    {sp.label}
-                  </button>
-                ))}
-              </div>
+          <div className="pg-section">
+            <span className="pg-label">Animal (12 Species)</span>
+            <div className="pg-pill-wrap">
+              {SPECIES_LIST.map((sp) => (
+                <button
+                  key={sp.id}
+                  type="button"
+                  className={`pg-pill ${settings.species === sp.id ? 'is-active' : ''}`}
+                  onClick={() => patch({ species: sp.id })}
+                >
+                  <span className="pg-swatch" style={{ background: sp.body }} />
+                  {sp.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
 
-          {(settings.rendererMode === '3d' || settings.species === 'cat') && (
+          {settings.species === 'cat' && (
             <div className="pg-section">
               <span className="pg-label">Cat Coat</span>
               <div className="pg-pill-wrap">
@@ -392,7 +390,7 @@ export const PlaygroundApp: React.FC = () => {
             </div>
           )}
 
-          {settings.rendererMode === '3d' && (
+          {settings.rendererMode === '3d' && settings.species === 'cat' && (
             <div className="pg-section">
               <span className="pg-label">3D Model</span>
               <div className="pg-seg">

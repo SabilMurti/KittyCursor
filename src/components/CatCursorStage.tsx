@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createCatCursorRig, type CatAnimState } from '../scene/catCursorRig';
 import { createProceduralCatAnimator, type ProceduralCatAnimator } from '../scene/catProceduralAnimator';
 import { createCatAccessories, type CatAccessoryController } from '../scene/catAccessories';
+import { buildProceduralPet3D, type ProceduralPet3DResult } from '../scene/pet3DBuilder';
 import {
   createAnimeCatMaterial,
   createBlobShadowTexture,
@@ -157,6 +158,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let accessoryCtrl: CatAccessoryController | null = null;
       let boneViz: ReturnType<typeof createColoredSkeletonLines> | null = null;
       let glbGroup: THREE.Group | null = null;
+      let activePet3D: ProceduralPet3DResult | null = null;
       let animeMatRef: THREE.ShaderMaterial | null = null;
       let hullMatRef: THREE.ShaderMaterial | null = null;
       const hullMeshes: THREE.Object3D[] = [];
@@ -275,19 +277,88 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           const visible = settings.outlineStyle !== 'none';
           for (const h of hullMeshes) h.visible = visible;
         }
+        if (activePet3D) {
+          const rigidThick = settings.outlineStyle === 'normal' ? 0.036 : settings.outlineStyle === 'thin' ? 0.018 : 0.0;
+          activePet3D.hullMat.uniforms.uThickness.value = rigidThick;
+          const visible = settings.outlineStyle !== 'none';
+          for (const h of activePet3D.hullMeshes) h.visible = visible;
+        }
         accessoryCtrl?.setAccessory(settings.accessory);
       };
 
-      let currentModelVariant: 'classic' | 'fluffy' | null = null;
+      let currentModelKey: string | null = null;
       let modelLoadSeq = 0;
 
       const modelVariantFor = (furStyle: CatSettings['furStyle']): 'classic' | 'fluffy' =>
         furStyle === 'smooth' ? 'classic' : 'fluffy';
 
+      const clearActiveModel = () => {
+        if (accessoryCtrl) {
+          accessoryCtrl.dispose();
+          accessoryCtrl = null;
+        }
+        if (boneViz) {
+          scene.remove(boneViz.group);
+          boneViz.dispose();
+          boneViz = null;
+        }
+        if (glbGroup) {
+          catRoot.remove(glbGroup);
+          if (activePet3D) {
+            activePet3D.dispose();
+            activePet3D = null;
+          } else {
+            glbGroup.traverse((o) => {
+              if (o instanceof THREE.Mesh) o.geometry?.dispose();
+            });
+          }
+          glbGroup = null;
+        }
+        hullMeshes.length = 0;
+        normalEyeMeshes.length = 0;
+        happyEyeMeshes.length = 0;
+        sleepEyeMeshes.length = 0;
+        dizzyEyeMeshes.length = 0;
+        proceduralAnimator = null;
+        glbLoaded = false;
+      };
+
+      const mountProceduralSpecies3D = (speciesId: CatSettings['species']) => {
+        const key = `proc:${speciesId}`;
+        if (currentModelKey === key) return;
+        currentModelKey = key;
+        ++modelLoadSeq; // cancel any in-flight GLB load!
+
+        clearActiveModel();
+        const built = buildProceduralPet3D(speciesId, settings.outlineStyle);
+        activePet3D = built;
+        glbGroup = built.root;
+        hullMeshes.push(...built.hullMeshes);
+        normalEyeMeshes.push(...built.normalEyeMeshes);
+        happyEyeMeshes.push(...built.happyEyeMeshes);
+        sleepEyeMeshes.push(...built.sleepEyeMeshes);
+        dizzyEyeMeshes.push(...built.dizzyEyeMeshes);
+
+        catRoot.remove(fallbackRig.group);
+        catRoot.add(built.root);
+
+        accessoryCtrl = createCatAccessories(built.headBone, built.spineBone);
+        accessoryCtrl.setAccessory(settings.accessory);
+
+        boneViz = createColoredSkeletonLines(built.root);
+        boneViz.group.visible = settings.showBones;
+        scene.add(boneViz.group);
+
+        proceduralAnimator = createProceduralCatAnimator(built.root);
+        glbLoaded = true;
+        applyThemeColors();
+      };
+
       const loader = new GLTFLoader();
       const loadCatModel = (variant: 'classic' | 'fluffy') => {
-        if (currentModelVariant === variant) return;
-        currentModelVariant = variant;
+        const key = `cat:${variant}`;
+        if (currentModelKey === key) return;
+        currentModelKey = key;
         const seq = ++modelLoadSeq;
         const fileName = variant === 'fluffy' ? 'cat_cursor_fluffy.glb' : 'cat_cursor_hq.glb';
         const modelUrl = `${import.meta.env.BASE_URL}models/${fileName}`;
@@ -303,27 +374,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             }
 
             // Dispose previous model cleanly (zero GPU/RAM leak on live toggle!)
-            if (accessoryCtrl) {
-              accessoryCtrl.dispose();
-              accessoryCtrl = null;
-            }
-            if (boneViz) {
-              scene.remove(boneViz.group);
-              boneViz.dispose();
-              boneViz = null;
-            }
-            if (glbGroup) {
-              catRoot.remove(glbGroup);
-              glbGroup.traverse((o) => {
-                if (o instanceof THREE.Mesh) o.geometry?.dispose();
-              });
-              glbGroup = null;
-            }
-            hullMeshes.length = 0;
-            normalEyeMeshes.length = 0;
-            happyEyeMeshes.length = 0;
-            sleepEyeMeshes.length = 0;
-            dizzyEyeMeshes.length = 0;
+            clearActiveModel();
 
             const root = gltf.scene;
             const p = resolvePalette(settings);
@@ -483,7 +534,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           toyEl.classList.toggle('is-yarn', settings.toyMode === 'yarn');
           toyEl.classList.toggle('is-mouse', settings.toyMode === 'mouse');
         }
-        loadCatModel(modelVariantFor(settings.furStyle));
+        if (settings.species === 'cat') {
+          loadCatModel(modelVariantFor(settings.furStyle));
+        } else {
+          mountProceduralSpecies3D(settings.species);
+        }
         applyThemeColors();
       };
       applyVisualSettings();
@@ -1067,9 +1122,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         accessoryCtrl?.dispose();
         boneViz?.dispose();
         if (glbGroup) {
-          glbGroup.traverse((o) => {
-            if (o instanceof THREE.Mesh) o.geometry?.dispose();
-          });
+          if (activePet3D) {
+            activePet3D.dispose();
+            activePet3D = null;
+          } else {
+            glbGroup.traverse((o) => {
+              if (o instanceof THREE.Mesh) o.geometry?.dispose();
+            });
+          }
         }
         extraDisposables.forEach((d) => d.dispose());
         shadowGeo.dispose();

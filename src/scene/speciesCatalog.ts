@@ -215,9 +215,9 @@ export const SPECIES_LIST: SpeciesSpec[] = [
   {
     id: 'duck',
     label: 'Duck',
-    body: '#FFF6CF',
-    shade: '#F1DF99',
-    belly: '#FFFFFF',
+    body: '#FFE47A',
+    shade: '#E9BE3C',
+    belly: '#FFF9E0',
     accent: '#F59326',
     innerEar: '#F59326',
     blush: '#F8A3A2',

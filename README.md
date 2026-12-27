@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.4.2_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.5.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -133,6 +133,11 @@ npx tauri build
 │   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
+
+## v1.5.0 Highlights
+- **ALL 12 Animals in True 3D (`src/scene/pet3DBuilder.ts`):** Built a zero-bloat parametric cel-shaded 3D rig (~4 kB gzip, 0 KB extra `.glb` files, instant 0ms switching) for **Fox**, **Bunny**, **Puppy**, **Bear**, **Shiba** (curled donut tail!), **Red Panda** (ringed tail & white eye mask!), **Hamster** (puffy cheek pouches!), **Duck** (wings, orange bill & webbed feet!), **Frog** (crowning 3D eyes!), **Penguin** (flippers & tuxedo!), and **Capybara** (signature orange yuzu + leaf on head!) alongside the Blender-sculpted **3D Cat**.
+- **Shared Skeleton & Full Animation Parity:** Every 3D animal uses the exact same bone hierarchy as `cat_cursor_fluffy.glb` — inheriting all **22+ animations**, **360° dynamic cursor-directed slaps**, **typing blinks**, **music bounce**, **accessories**, **eye moods**, and **Show Bones** automatically.
+- **Crisp Polished Details:** Snug Penguin webbed feet, richer duckling yellow, fuller Shiba donut tail curl, wider Puppy spotted floppy ears, and fuller Red Panda muzzle.
 
 ## v1.4.2 Highlights
 - **Full 3D Default (Zero Jitter):** Switched default renderer back to **`3D Cat`** (`compactOverlay: false`) inside a static fullscreen WebGL layer — eliminating `SetWindowPos` window-tracking jitter and awkward front-facing 2D legs. (`2D Animals` remains available as an optional mode.)

@@ -44,8 +44,8 @@ const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
   'white',
 ];
 const RENDERER_OPTIONS: Array<{ id: RendererMode; label: string }> = [
-  { id: 'sprite2d', label: '2D Animals' },
-  { id: '3d', label: '3D Cat' },
+  { id: '3d', label: '3D Pets (All 12)' },
+  { id: 'sprite2d', label: '2D Beta' },
 ];
 const COMPANION_MODE_OPTIONS: Array<{ id: CompanionMode; label: string }> = [
   { id: 'mini', label: 'Mini Clones' },
@@ -507,25 +507,23 @@ export const SettingsApp: React.FC = () => {
               ))}
             </div>
 
-            {settings.rendererMode === 'sprite2d' && (
-              <>
-                <div className="win-field-label">Animal (12 Species)</div>
-                <div className="win-pill-grid">
-                  {SPECIES_LIST.map((sp) => (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      className={`win-pill-btn ${settings.species === sp.id ? 'is-active' : ''}`}
-                      onClick={() => patch({ species: sp.id })}
-                    >
-                      <span className="win-swatch-dot" style={{ background: sp.body }} />
-                      <span>{sp.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+            <div className="win-field-label">Animal (12 Species)</div>
+            <div className="win-pill-grid">
+              {SPECIES_LIST.map((sp) => (
+                <button
+                  key={sp.id}
+                  type="button"
+                  className={`win-pill-btn ${settings.species === sp.id ? 'is-active' : ''}`}
+                  onClick={() => patch({ species: sp.id })}
+                >
+                  <span className="win-swatch-dot" style={{ background: sp.body }} />
+                  <span>{sp.label}</span>
+                </button>
+              ))}
+            </div>
 
+            {settings.species === 'cat' && (
+              <>
             <div className="win-field-label">Cat Coat Palette</div>
             <div className="win-pill-grid">
               {THEME_PRESETS.map((id) => {
@@ -571,6 +569,8 @@ export const SettingsApp: React.FC = () => {
                   />
                 </label>
               </div>
+            )}
+              </>
             )}
 
             <div className="win-field-label">3D Model</div>
@@ -990,7 +990,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.4.2 · MIT</span>
+              <span className="win-ver-badge">v1.5.0 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>
