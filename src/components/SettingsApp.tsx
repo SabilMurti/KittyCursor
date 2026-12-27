@@ -139,7 +139,7 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 
 function ToggleRow({
   label,

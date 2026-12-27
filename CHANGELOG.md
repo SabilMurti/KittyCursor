@@ -3,6 +3,14 @@
 All notable changes to **KittyCursor** are documented in this file.
 Releases and Windows installers are available on [GitHub Releases](https://github.com/SabilMurti/KittyCursor/releases).
 
+## [2.4.2] — 2026-12-27
+
+### Improved
+- **Pin-in-place Belly Rub (`purr_turn`):** When petting the cat back-and-forth, the pet now **stops and stays calmly in place** underneath your cursor so you can actually rub its belly smoothly instead of dragging it sideways! Keeps extending the belly-rub animation while rubbing within leash radius (`max(145, 175 × scale)` px), and smoothly unlocks to follow again the moment you move the cursor away.
+
+### Added
+- **Fast local build tooling:** Added `[profile.release-fast]` (`lto = "thin"`, `codegen-units = 16`, `sccache`-ready) and `scripts/build-ui.mjs` (`npm run build:fast` / `npm run build:release`) with live staged progress bar, elapsed timer, and Windows Terminal taskbar progress.
+
 ## [2.4.1] — 2026-12-27
 
 ### Fixed

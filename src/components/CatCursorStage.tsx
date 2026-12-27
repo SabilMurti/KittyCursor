@@ -283,6 +283,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let lastScrollTime = 0;
       let lastImpactAt = 0;
       let lastDragDustAt = 0;
+      let petAnchorX = 0;
+      let petAnchorY = 0;
+      let petAnchored = false;
       let isLeftHeld = false;
       let dragDist = 0;
       let lastRenderAt = 0;
@@ -854,6 +857,24 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           }
           if (isLeftHeld) dragDist += moveDist;
 
+          if (overrideState === 'purr_turn' && petAnchored) {
+            const away = Math.hypot(x - petAnchorX, y - petAnchorY);
+            const leash = Math.max(145, 175 * settings.scale);
+            if (away > leash) {
+              // User moved cursor away — release pet calmly to follow again!
+              overrideState = null;
+              petAnchored = false;
+              petScore = 0;
+            } else if (Math.abs(dx) > 10) {
+              // Keep petting smoothly in place as long as cursor rubs near the cat!
+              overrideUntil = now + scaledMs(1150, 'reactions');
+              if (now - lastPurrSfxAt > 950) {
+                lastPurrSfxAt = now;
+                catSfx.purr();
+              }
+            }
+          }
+
           if (Math.abs(dx) > 16 && Math.abs(dy) < Math.abs(dx) * 0.95) {
             const dirX = Math.sign(dx);
             if (dirX !== prevDirX) {
@@ -865,8 +886,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           if (dizzyScore > 12.0 && overrideState !== 'spin_fall') {
             dizzyScore = 0;
             petScore = 0;
+            petAnchored = false;
             triggerAction('spin_fall', scaledMs(1350, 'reactions'));
           } else if (petScore * settings.petSensitivity > 5.8 && overrideState !== 'spin_fall' && !isLeftHeld) {
+            if (overrideState !== 'purr_turn') {
+              petAnchorX = posX;
+              petAnchorY = posY;
+              petAnchored = true;
+            }
             if (now - lastPurrSfxAt > 950) {
               lastPurrSfxAt = now;
               catSfx.purr();
@@ -1147,31 +1174,37 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             !isLeftHeld &&
             !overrideState
         );
-        // ZERO backward slide on click!
+        const isPetLocked = overrideState === 'purr_turn' && petAnchored && !isLeftHeld;
+        if (overrideState !== 'purr_turn') petAnchored = false;
+        // ZERO backward slide on click; pin calmly in place while being petted (belly rub)!
         const pawReach = settings.offsetPx * sc;
-        const rawGoalX = isEatingGoal
-          ? toy.bowlX - 28 * sc
-          : wantsCornerRest
-            ? cornerX
-            : isPerching && perchTarget
-              ? perchTarget.x
-              : targetX - dirX * pawReach;
-        const rawGoalY = isEatingGoal
-          ? toy.bowlY + 12 * sc
-          : wantsCornerRest
-            ? cornerY
-            : isPerching && perchTarget
-              ? perchTarget.y - 10 * sc
-              : targetY - 36 * sc - dirY * (pawReach * 0.42);
+        const rawGoalX = isPetLocked
+          ? petAnchorX
+          : isEatingGoal
+            ? toy.bowlX - 28 * sc
+            : wantsCornerRest
+              ? cornerX
+              : isPerching && perchTarget
+                ? perchTarget.x
+                : targetX - dirX * pawReach;
+        const rawGoalY = isPetLocked
+          ? petAnchorY
+          : isEatingGoal
+            ? toy.bowlY + 12 * sc
+            : wantsCornerRest
+              ? cornerY
+              : isPerching && perchTarget
+                ? perchTarget.y - 10 * sc
+                : targetY - 36 * sc - dirY * (pawReach * 0.42);
         const goalX = rawGoalX;
         const goalY = rawGoalY;
-        const springRate = isPerching || isEatingGoal || wantsCornerRest ? 3.8 : 11.5 * settings.speed;
+        const springRate = isPetLocked || isPerching || isEatingGoal || wantsCornerRest ? 3.8 : 11.5 * settings.speed;
         const springK = 1 - Math.exp(-dt * springRate);
 
-        const nextX = posX + (goalX - posX) * springK;
-        const nextY = posY + (goalY - posY) * springK;
-        velX = (nextX - posX) / dt;
-        velY = (nextY - posY) / dt;
+        const nextX = isPetLocked ? petAnchorX : posX + (goalX - posX) * springK;
+        const nextY = isPetLocked ? petAnchorY : posY + (goalY - posY) * springK;
+        velX = isPetLocked ? 0 : (nextX - posX) / dt;
+        velY = isPetLocked ? 0 : (nextY - posY) / dt;
         posX = nextX;
         posY = nextY;
 
