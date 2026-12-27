@@ -77,6 +77,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
       setAudioPeak: (peak: number) => void;
       setFeedState: (feed: FeedState) => void;
       setBowlPlacing: (active: boolean) => void;
+      setDisplayBounds: (w: number, h: number) => void;
       resetToy: () => void;
     } | null>(null);
 
@@ -86,6 +87,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
       triggerAnim: (state) => apiRef.current?.triggerAnim(state),
       setFullscreenHidden: (hidden) => apiRef.current?.setFullscreenHidden(hidden),
       clampBounds: () => apiRef.current?.clampBounds(),
+      setDisplayBounds: (w, h) => apiRef.current?.setDisplayBounds(w, h),
       setPerchTarget: (target) => apiRef.current?.setPerchTarget(target),
       setAudioPeak: (peak) => apiRef.current?.setAudioPeak(peak),
       setFeedState: (feed) => apiRef.current?.setFeedState(feed),
@@ -138,8 +140,8 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
       let posY = startY;
       let velX = 0;
       let velY = 0;
-      let facingYaw = 0.4;
-      let targetYaw = 0.4;
+      let facingYaw = 0.65;
+      let targetYaw = 0.65;
 
       let curState: CatAnimState = 'idle';
       let prevState: CatAnimState = 'idle';
@@ -166,6 +168,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
       let laserScore = 0;
       let lastLaserAt = 0;
       let lastShakeAt = 0;
+      let rapidClicks: number[] = [];
 
       // Typing & audio beat state
       let typingTap = 0;
@@ -256,6 +259,25 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
           targetX = x;
           targetY = y;
           lastMoveAt = now;
+          // Moving the mouse wakes up / cancels restful preview overrides (sleep/loaf/sit/eat/etc.)!
+          if (
+            overrideState &&
+            (overrideState === 'sleep' ||
+              overrideState === 'loaf' ||
+              overrideState === 'lie_down' ||
+              overrideState === 'sit' ||
+              overrideState === 'groom' ||
+              overrideState === 'knead' ||
+              overrideState === 'scratch_ear' ||
+              overrideState === 'eat') &&
+            moveDist > 10
+          ) {
+            overrideState = null;
+          }
+          if (wasSleeping && moveDist > 8) {
+            wasSleeping = false;
+            triggerAction('wake_up', 520);
+          }
           if (isLeftHeld) dragDist += moveDist;
           if (moveDist > 5) {
             targetYaw = Math.atan2(dx, dy);
@@ -278,23 +300,25 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
             } else if (
               settings.laserPounce &&
               distFromPet >= 85 &&
-              distFromPet <= 260 &&
+              distFromPet <= 230 &&
+              Math.abs(dx) >= 8 &&
               reversals.length >= 3 &&
               now - lastLaserAt > 3600 &&
               !overrideState
             ) {
+              // Fast back-and-forth laser stroke reversal gate (inspired by catsor!)
               laserScore += 1;
               if (laserScore >= 2) {
                 laserScore = 0;
                 lastLaserAt = now;
                 reversals = [];
-                triggerAction('stalk', 720);
+                triggerAction('stalk', 760);
                 window.setTimeout(() => {
                   if (!disposed) {
                     catSfx.bothSlap();
                     triggerAction('pounce', 560);
                   }
-                }, 720);
+                }, 760);
               }
             } else if (distFromPet < 110) {
               petScore += sens * 0.45;
@@ -316,8 +340,17 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
           lastDownX = x;
           lastDownY = y;
           lastMoveAt = now;
-          catSfx.pawSlap(false);
-          triggerAction('left_paw', 310);
+          // Rapid 5-click happy meow easter egg (inspired by cat-cursor-win!)
+          rapidClicks.push(now);
+          rapidClicks = rapidClicks.filter((t) => now - t < 1600);
+          if (rapidClicks.length >= 5) {
+            rapidClicks = [];
+            catSfx.meow();
+            triggerAction('meow', 950);
+          } else {
+            catSfx.pawSlap(false);
+            triggerAction('left_paw', 310);
+          }
           spawnTick(x, y, 'left');
         }
         if (events & EVT_LEFT_UP) {
@@ -398,11 +431,23 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         handleInput,
         triggerAnim: triggerPreview,
         setFullscreenHidden: (hidden) => { fullscreenHidden = hidden; },
+        setDisplayBounds: (w, h) => {
+          if (w > 120 && h > 120) {
+            viewW = w;
+            viewH = h;
+          }
+          const eff = Math.max(0.55, settings.scale) * 1.15;
+          posX = Math.max(Math.ceil(42 * eff), Math.min(viewW - Math.ceil(42 * eff), posX));
+          posY = Math.max(Math.ceil(50 * eff), Math.min(viewH - Math.ceil(48 * eff), posY));
+        },
         clampBounds: () => {
-          viewW = compactMode ? (window.screen?.availWidth || 1920) : window.innerWidth;
-          viewH = compactMode ? (window.screen?.availHeight || 1080) : window.innerHeight;
-          posX = Math.max(40, Math.min(viewW - 40, posX));
-          posY = Math.max(40, Math.min(viewH - 40, posY));
+          if (!compactMode) {
+            viewW = window.innerWidth;
+            viewH = window.innerHeight;
+          }
+          const eff = Math.max(0.55, settings.scale) * 1.15;
+          posX = Math.max(Math.ceil(42 * eff), Math.min(viewW - Math.ceil(42 * eff), posX));
+          posY = Math.max(Math.ceil(50 * eff), Math.min(viewH - Math.ceil(48 * eff), posY));
         },
         setPerchTarget: (t) => { perchTarget = t; },
         setAudioPeak: (p) => { audioPeak = Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0; },
@@ -474,13 +519,21 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         );
         const dirX = Math.sin(facingYaw);
         const dirY = Math.cos(facingYaw);
-        const offset = settings.offsetPx * sc;
-        const goalX = isEatingGoal ? toy.bowlX - 28 * sc : isPerching && perchTarget ? perchTarget.x : targetX - dirX * offset;
-        const goalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 22 * sc - dirY * offset * 0.4;
+        const effScale = Math.max(0.55, sc) * 1.15;
+        const padX = Math.ceil(42 * effScale);
+        const padTop = Math.ceil(50 * effScale);
+        const padBottom = Math.ceil(48 * effScale);
+        // Subtle tooltip-courtesy back-up when idle (inspired by enorsona/cat-cursor!)
+        const idleBack = !isEatingGoal && !isPerching && idleSecs > 2.2 ? Math.min(18 * sc, (idleSecs - 2.2) * 5) : 0;
+        const offset = settings.offsetPx * sc + idleBack;
+        const rawGoalX = isEatingGoal ? toy.bowlX - 28 * sc : isPerching && perchTarget ? perchTarget.x : targetX - dirX * offset;
+        const rawGoalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 22 * sc - dirY * offset * 0.4;
+        const goalX = Math.max(padX, Math.min(viewW - padX, rawGoalX));
+        const goalY = Math.max(padTop, Math.min(viewH - padBottom, rawGoalY));
         const rate = isPerching || isEatingGoal ? 4.2 : 11.2 * settings.speed;
         const k = 1 - Math.exp(-dt * rate);
-        const nx = posX + (goalX - posX) * k;
-        const ny = posY + (goalY - posY) * k;
+        const nx = Math.max(padX, Math.min(viewW - padX, posX + (goalX - posX) * k));
+        const ny = Math.max(padTop, Math.min(viewH - padBottom, posY + (goalY - posY) * k));
         velX = (nx - posX) / dt;
         velY = (ny - posY) / dt;
         posX = nx;
@@ -537,6 +590,9 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
           bowlActive: toy.bowlActive && !toy.bowlPlacing,
           bowlX: toy.bowlX,
           bowlY: toy.bowlY,
+          boundsW: viewW,
+          boundsH: viewH,
+          mainScale: sc,
         });
 
         // Main pet FSM

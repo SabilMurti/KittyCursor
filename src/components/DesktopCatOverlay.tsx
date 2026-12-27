@@ -45,24 +45,36 @@ export const DesktopCatOverlay: React.FC = () => {
         .catch((err) => console.error(`[DesktopCatOverlay] load_custom_sfx(${kind}) failed:`, err));
     };
 
+    const syncDisplayBounds = () => {
+      invoke<OverlayRect>('get_overlay_bounds')
+        .then((b) => {
+          if (disposed || !b || b.width <= 0 || b.height <= 0) return;
+          stageRef.current?.setDisplayBounds?.(b.width, b.height);
+          if (!compactRef.current) {
+            invoke('set_overlay_rect', { x: 0, y: 0, width: b.width, height: b.height }).catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (!disposed) stageRef.current?.clampBounds();
+        });
+    };
+
     const applyNext = (next: CatSettings) => {
       if (disposed) return;
       compactRef.current = next.compactOverlay && next.rendererMode === 'sprite2d';
       setSettings(next);
       stageRef.current?.applySettings(next);
-      // When switching to full-monitor 3D mode or turning compact off, restore full monitor bounds!
+      // When switching to full-monitor 3D mode or turning compact off, restore exact overlay bounds!
       if (!compactRef.current) {
-        invoke('set_overlay_rect', {
-          x: 0,
-          y: 0,
-          width: window.screen?.availWidth || 1920,
-          height: window.screen?.availHeight || 1080,
-        }).catch(() => {});
+        syncDisplayBounds();
       }
     };
 
     invoke<CatSettings>('get_settings')
-      .then(applyNext)
+      .then((s) => {
+        applyNext(s);
+        syncDisplayBounds();
+      })
       .catch((err) => console.error('[DesktopCatOverlay] get_settings failed:', err));
 
     invoke<FeedState>('get_feed_state')
@@ -88,7 +100,7 @@ export const DesktopCatOverlay: React.FC = () => {
       if (!disposed) stageRef.current?.setFullscreenHidden(ev.payload);
     }).then((u) => unlistenFns.push(u));
     listen('display-bounds-changed', () => {
-      if (!disposed) stageRef.current?.clampBounds();
+      if (!disposed) syncDisplayBounds();
     }).then((u) => unlistenFns.push(u));
     listen<PerchTarget | null>('perch-target', (ev) => {
       if (!disposed) stageRef.current?.setPerchTarget(ev.payload);

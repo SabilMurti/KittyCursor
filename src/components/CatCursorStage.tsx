@@ -42,6 +42,7 @@ export interface CatCursorStageHandle {
   resetToy?: () => void;
   setFeedState?: (feed: import('../types').FeedState) => void;
   setBowlPlacing?: (active: boolean) => void;
+  setDisplayBounds?: (width: number, height: number) => void;
   clampBounds: () => void;
 }
 
@@ -83,6 +84,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       setPerchTarget: (target) => handleApiRef.current?.setPerchTarget(target),
       setAudioPeak: (peak) => handleApiRef.current?.setAudioPeak(peak),
       resetToy: () => handleApiRef.current?.resetToy?.(),
+      setDisplayBounds: (w, h) => handleApiRef.current?.setDisplayBounds?.(w, h),
       clampBounds: () => handleApiRef.current?.clampBounds(),
     }));
 
@@ -123,10 +125,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       const scene = new THREE.Scene();
       const elevRad = THREE.MathUtils.degToRad(22);
       const camDist = 5.4;
-      const halfSpan = 1.28;
+      const halfSpan = 1.72;
       const camera = new THREE.OrthographicCamera(-halfSpan, halfSpan, halfSpan, -halfSpan, 0.1, 20);
-      camera.position.set(0, Math.sin(elevRad) * camDist + 0.48, Math.cos(elevRad) * camDist);
-      camera.lookAt(0, 0.48, 0);
+      camera.position.set(0, Math.sin(elevRad) * camDist + 0.58, Math.cos(elevRad) * camDist);
+      camera.lookAt(0, 0.58, 0);
 
       scene.add(new THREE.HemisphereLight('#fbf5e9', '#1b1734', 1.4));
       const key = new THREE.DirectionalLight('#fff5e4', 1.2);
@@ -587,6 +589,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         else if (st === 'spin_fall') { triggerAction('spin_fall', 1650); }
         else if (st === 'stretch') { targetYaw = 0.78; triggerAction('stretch', 1500); }
         else if (st === 'sleep') { targetYaw = 0.52; triggerAction('sleep', 3800); }
+        else if (st === 'groom') { targetYaw = 0.42; triggerAction('groom', 2100); }
+        else if (st === 'loaf') { targetYaw = 0.55; triggerAction('loaf', 3600); }
+        else if (st === 'knead') { targetYaw = 0.35; catSfx.purr(); triggerAction('knead', 2400); }
+        else if (st === 'tail_chase') { triggerAction('tail_chase', 2100); }
+        else if (st === 'scratch_ear') { targetYaw = 0.48; triggerAction('scratch_ear', 1900); }
+        else if (st === 'stalk') { targetYaw = 0.32; triggerAction('stalk', 1500); }
+        else if (st === 'pounce') { targetYaw = 0.52; catSfx.bothSlap(); triggerAction('pounce', 700); }
+        else if (st === 'eat') { targetYaw = 0.38; triggerAction('eat', 2600); }
         else if (st === 'scroll_scratch') {
           targetYaw = 0.72;
           catSfx.clawSwipe();
@@ -750,6 +760,15 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         },
         setAudioPeak(peak) {
           audioPeak = Math.max(0, Math.min(1, peak));
+        },
+        setDisplayBounds(w, h) {
+          if (w > 120 && h > 120) {
+            viewW = w;
+            viewH = h;
+          }
+          const sizePx = Math.round(BASE_SIZE * settings.scale);
+          posX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
+          posY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
         },
         resetToy,
         clampBounds() {
@@ -1000,8 +1019,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             renderer.render(scene, camera);
           }
 
-          const cx = Math.max(sizePx * 0.3, Math.min(viewW - sizePx * 0.3, posX));
-          const cy = Math.max(sizePx * 0.3, Math.min(viewH - sizePx * 0.3, posY));
+          const cx = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
+          const cy = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
           if (Math.abs(cx - lastWrapX) > 0.15 || Math.abs(cy - lastWrapY) > 0.15) {
             lastWrapX = cx;
             lastWrapY = cy;

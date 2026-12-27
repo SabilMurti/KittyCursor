@@ -726,12 +726,13 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         const bat = reducedMotion ? 0 : Math.sin(elapsed * 8.4);
         const purrBob = Math.sin(elapsed * 11.0) * 0.012;
 
-        hipsOffset.y = (0.14 + purrBob) * Math.min(1, enter);
+        hipsOffset.x = 0.28 * env;
+        hipsOffset.y = (0.18 + purrBob) * Math.min(1, enter);
         shadowLift = 0.05 * Math.min(1, enter);
         targetSquash = 1.0 - 0.04 * env + purrBob * 0.8;
 
         // Roll smoothly onto side showing soft belly toward viewer with gentle rocking
-        setT('Root', 0.14 * env, 0.22 * env, (1.36 + sway * 0.26) * env);
+        setT('Root', 0.14 * env, 0.22 * env, (1.28 + sway * 0.22) * env);
         setT('Hips', -0.10 * env, sway * 0.12 * env, 0);
         setT('Spine_01', -0.08 * env, sway * 0.10 * env, 0);
         setT('Spine_02', -0.06 * env, -sway * 0.10 * env, 0);

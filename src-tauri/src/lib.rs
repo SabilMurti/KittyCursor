@@ -297,6 +297,19 @@ fn set_overlay_rect(state: State<'_, AppState>, x: f64, y: f64, width: f64, heig
 }
 
 #[tauri::command]
+fn get_overlay_bounds(state: State<'_, AppState>) -> win_input::VirtualBounds {
+    let sf = state.scale_factor.lock().map(|g| *g).unwrap_or(1.0);
+    let scale = if sf.is_finite() && sf > 0.1 { sf } else { 1.0 };
+    let b = win_input::overlay_bounds();
+    win_input::VirtualBounds {
+        x: (b.x as f64 / scale).round() as i32,
+        y: (b.y as f64 / scale).round() as i32,
+        width: (b.width as f64 / scale).floor().max(120.0) as i32,
+        height: (b.height as f64 / scale).floor().max(120.0) as i32,
+    }
+}
+
+#[tauri::command]
 fn start_feed_mode(app: AppHandle, minutes: u32) -> keep_awake::FeedState {
     let st = keep_awake::start(minutes);
     win_input::set_bowl_placing(true);
@@ -641,6 +654,7 @@ pub fn run() {
             install_update,
             open_release_url,
             set_overlay_rect,
+            get_overlay_bounds,
             start_feed_mode,
             stop_feed_mode,
             get_feed_state,

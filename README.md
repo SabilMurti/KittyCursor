@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.4.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.4.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -133,6 +133,13 @@ npx tauri build
 │   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
+
+## v1.4.1 Highlights
+- **True 2.5D Articulated Procedural Rig:** Upgraded 2D species renderer from flat front-facing capsules to a 24°-elevated orthographic 3D-joint rig with painter's-algorithm depth sorting, soft translucent limb seams (zero sausage-tube caps), cute white socks, and crisp 360° side/front/back profiles across all 12 species.
+- **Unmistakable Cute Animations & Micro-Behaviors:** Crystal-clear `Groom`, `Knead`, `Scratch Ear`, 360° orbiting `Tail Chase`, `Belly Rub`, `Dizzy`, `Loaf`, `Eat`, plus clean-room behavior polish inspired by `catsor` (`30%` still stare → `3 Hz` butt-wiggle `Stalk & Pounce` with reversal gate), `enorsona/cat-cursor` (tooltip-courtesy idle back-up), and `cat-cursor-win` (5-rapid-click happy `Meow`).
+- **Windows 11 Auto-Hide Taskbar Fix:** Cleared `WS_EX_APPWINDOW`, widened unobstructed taskbar hover gap to `4px` (clearing `2px` `EdgeUiInputWndClass`), and actively lowers the overlay beneath `Shell_TrayWnd` when the cursor enters the taskbar edge.
+- **Bottom/Corner Edge-Clip Fix (2D, 3D & Compact Overlay):** Exposed logical `get_overlay_bounds` from Rust so JS matches the exact unobstructed desktop rect, clamped main pet + companions + 3D canvas cleanly inside screen bounds so pets never slice off the bottom or corner edges.
+- **3D Mode Preview & Framing Fix:** Wired all missing animation previews (`Groom`, `Loaf`, `Knead`, `Tail Chase`, `Scratch Ear`, `Stalk`, `Pounce`, `Eat`) in `CatCursorStage`, widened camera `halfSpan` (`1.72`), and centered `Belly Rub` (`hipsOffset.x = 0.28`).
 
 ## v1.4.0 Highlights
 - **Hybrid Procedural 2D Canvas Engine (Default, Zero WebGL):** `overlay.js` shrunk **91%** (`694 kB` → `48 kB` / `16 kB` gzip) with Three.js lazy-loaded strictly when switching to **3D Cat**.

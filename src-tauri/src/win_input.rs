@@ -137,6 +137,7 @@ mod imp {
         fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
         fn SetWindowPos(hwnd: *mut c_void, insert_after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn GetForegroundWindow() -> *mut c_void;
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> *mut c_void;
         fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
         fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
         fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
@@ -172,6 +173,7 @@ mod imp {
     const GWL_EXSTYLE: i32 = -20;
     const WS_CAPTION: i32 = 0x00C00000;
     const WS_EX_TOOLWINDOW: i32 = 0x00000080;
+    const WS_EX_APPWINDOW: i32 = 0x00040000;
     const WS_EX_NOACTIVATE: i32 = 0x08000000;
     const ABM_GETSTATE: u32 = 4;
     const ABM_GETTASKBARPOS: u32 = 5;
@@ -310,12 +312,14 @@ mod imp {
 
     pub fn set_overlay_hwnd(raw: isize) {
         OVERLAY_HWND.store(raw as u64, Ordering::Relaxed);
-        // Apply WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE so overlay never interferes with Alt+Tab or taskbar hover
+        // Remove WS_EX_APPWINDOW & apply WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE so Windows 11
+        // never treats the overlay as a taskbar-blocking app window!
         unsafe {
             let h = raw as *mut c_void;
             if !h.is_null() {
                 let ex = GetWindowLongW(h, GWL_EXSTYLE);
-                SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+                let clean = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                SetWindowLongW(h, GWL_EXSTYLE, clean);
             }
         }
     }
@@ -338,17 +342,18 @@ mod imp {
         }
     }
 
-    /// Leaves a 1px unobstructed strip along the Windows taskbar edge (top/bottom/left/right)
-    /// so Windows 11 does NOT treat the overlay as a fullscreen occluder and auto-hide taskbar
-    /// triggers reliably on hover!
+    /// Leaves a 4px unobstructed strip along the Windows taskbar edge (top/bottom/left/right)
+    /// — clearing Windows 11's 2px EdgeUiInputWndClass hover trigger strip with 2px margin —
+    /// so auto-hide taskbar slides out reliably on hover!
     pub fn overlay_bounds() -> VirtualBounds {
         let mut b = virtual_bounds();
-        let (_auto_hide, edge, _rc) = taskbar_info();
+        let (auto_hide, edge, _rc) = taskbar_info();
+        let gap = if auto_hide { 4 } else { 1 };
         match edge {
-            0 if b.width > 1 => { b.x += 1; b.width -= 1; }
-            1 if b.height > 1 => { b.y += 1; b.height -= 1; }
-            2 if b.width > 1 => { b.width -= 1; }
-            _ if b.height > 1 => { b.height -= 1; }
+            0 if b.width > gap => { b.x += gap; b.width -= gap; }
+            1 if b.height > gap => { b.y += gap; b.height -= gap; }
+            2 if b.width > gap => { b.width -= gap; }
+            _ if b.height > gap => { b.height -= gap; }
             _ => {}
         }
         b
@@ -358,12 +363,34 @@ mod imp {
         if !auto_hide {
             return false;
         }
-        let margin = 18;
+        let margin = 20;
         match edge {
             0 => x <= b.x + margin,
             1 => y <= b.y + margin,
             2 => x >= b.x + b.width - margin,
             _ => y >= b.y + b.height - margin,
+        }
+    }
+
+    fn lower_overlay_below_taskbar() {
+        let h = OVERLAY_HWND.load(Ordering::Relaxed);
+        if h == 0 {
+            return;
+        }
+        unsafe {
+            let cls: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+            let tb = FindWindowW(cls.as_ptr(), std::ptr::null());
+            if !tb.is_null() {
+                SetWindowPos(
+                    h as *mut c_void,
+                    tb as isize,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 
@@ -835,14 +862,18 @@ mod imp {
                     let events = EVENT_FLAGS.swap(0, Ordering::Relaxed);
 
                     // Re-assert HWND_TOPMOST on clicks (beats right-click menus!) and calmly every ~200ms
-                    // ONLY when NOT near an auto-hidden taskbar trigger edge (so taskbar slides out freely!)
+                    // ONLY when NOT near an auto-hidden taskbar edge; when cursor enters the edge,
+                    // ACTIVELY lower the overlay beneath Shell_TrayWnd so EdgeUiInputWndClass &
+                    // taskbar slide out 100% unobstructed!
                     let fs_hidden = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
                     let cur_swap = ACTIVE_SWAP_STATE.load(Ordering::Relaxed);
                     let near_tb = is_cursor_near_taskbar_edge(x, y, last_bounds, tb_autohide, tb_edge);
-                    if !fs_hidden && cur_swap == 0 && !near_tb
-                        && ((events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 12 == 0)
-                    {
-                        raise_overlay_topmost();
+                    if !fs_hidden && cur_swap == 0 {
+                        if near_tb {
+                            lower_overlay_below_taskbar();
+                        } else if (events & (EVT_RIGHT_DOWN | EVT_LEFT_DOWN)) != 0 || ticks % 12 == 0 {
+                            raise_overlay_topmost();
+                        }
                     }
 
                     // Poll Windows shell overlays (~64ms) & fullscreen game/video (~256ms)

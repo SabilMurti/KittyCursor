@@ -990,7 +990,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.4.0 · MIT</span>
+              <span className="win-ver-badge">v1.4.1 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>

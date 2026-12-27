@@ -91,6 +91,9 @@ export interface StepCompanionParams {
   bowlActive: boolean;
   bowlX: number;
   bowlY: number;
+  boundsW?: number;
+  boundsH?: number;
+  mainScale?: number;
 }
 
 export function stepCompanions(p: StepCompanionParams) {
@@ -137,8 +140,16 @@ export function stepCompanions(p: StepCompanionParams) {
     }
 
     const springK = 1 - Math.exp(-p.dt * (5.2 + i * 0.4) * p.speedMult);
-    const nx = a.x + (goalX + sepX - a.x) * springK;
-    const ny = a.y + (goalY + sepY - a.y) * springK;
+    let nx = a.x + (goalX + sepX - a.x) * springK;
+    let ny = a.y + (goalY + sepY - a.y) * springK;
+    if (p.boundsW && p.boundsH) {
+      const eff = Math.max(0.55, p.mainScale ?? 0.7) * a.scaleMult * 1.15;
+      const px = Math.ceil(40 * eff);
+      const pyTop = Math.ceil(44 * eff);
+      const pyBot = Math.ceil(44 * eff);
+      nx = Math.max(px, Math.min(p.boundsW - px, nx));
+      ny = Math.max(pyTop, Math.min(p.boundsH - pyBot, ny));
+    }
     a.vx = (nx - a.x) / Math.max(0.001, p.dt);
     a.vy = (ny - a.y) / Math.max(0.001, p.dt);
     a.x = nx;
