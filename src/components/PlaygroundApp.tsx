@@ -63,8 +63,12 @@ const COMPANION_MODE_OPTS: Array<{ id: CompanionMode; label: string }> = [
 ];
 const ACTION_BTNS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'left_paw', label: 'Slap L' },
+  { state: 'right_paw', label: 'Slap R' },
   { state: 'both_paws', label: 'Both' },
+  { state: 'scroll_tail_whip', label: 'Tail Scroll' },
   { state: 'drag_grab', label: 'Drag' },
+  { state: 'typing', label: 'Type' },
+  { state: 'purr_turn', label: 'Belly Rub' },
   { state: 'groom', label: 'Groom' },
   { state: 'loaf', label: 'Loaf' },
   { state: 'knead', label: 'Knead' },
@@ -72,7 +76,6 @@ const ACTION_BTNS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'scratch_ear', label: 'Scratch Ear' },
   { state: 'pounce', label: 'Pounce' },
   { state: 'eat', label: 'Eat' },
-  { state: 'purr_turn', label: 'Belly Rub' },
   { state: 'spin_fall', label: 'Dizzy' },
   { state: 'meow', label: 'Meow' },
   { state: 'stretch', label: 'Stretch' },

@@ -22,7 +22,6 @@ import {
   type ShellCursorMode,
   type SpeciesId,
   type ToyMode,
-  type UiAccessStatus,
   type UpdateInfo,
 } from '../types';
 
@@ -107,8 +106,12 @@ const GPU_MODE_OPTIONS: Array<{ id: GpuMode; label: string }> = [
 
 const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'left_paw', label: 'Slap L' },
+  { state: 'right_paw', label: 'Slap R' },
   { state: 'both_paws', label: 'Both' },
+  { state: 'scroll_tail_whip', label: 'Tail Scroll' },
   { state: 'drag_grab', label: 'Drag' },
+  { state: 'typing', label: 'Type' },
+  { state: 'purr_turn', label: 'Belly Rub' },
   { state: 'groom', label: 'Groom' },
   { state: 'loaf', label: 'Loaf' },
   { state: 'knead', label: 'Knead' },
@@ -116,14 +119,13 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'scratch_ear', label: 'Scratch Ear' },
   { state: 'pounce', label: 'Pounce' },
   { state: 'eat', label: 'Eat' },
-  { state: 'purr_turn', label: 'Belly Rub' },
   { state: 'spin_fall', label: 'Dizzy' },
   { state: 'meow', label: 'Meow' },
   { state: 'stretch', label: 'Stretch' },
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 
 function ToggleRow({
   label,
@@ -196,8 +198,6 @@ export const SettingsApp: React.FC = () => {
   const [tab, setTab] = useState<TabId>('pets');
   const [thumbs, setThumbs] = useState<Partial<Record<SpeciesId, string>>>({});
   const [feedState, setFeedState] = useState<FeedState>({ active: false, durationMins: 0, endsAtMs: 0, remainingSecs: 0 });
-  const [uiAccess, setUiAccess] = useState<UiAccessStatus | null>(null);
-  const [uiAccessBusy, setUiAccessBusy] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -216,9 +216,6 @@ export const SettingsApp: React.FC = () => {
   useEffect(() => {
     invoke<CatSettings>('get_settings').then(setSettings).catch(() => flash('Could not load settings'));
     invoke<FeedState>('get_feed_state').then(setFeedState).catch(() => {});
-    const refreshUi = () => invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
-    refreshUi();
-    window.addEventListener('focus', refreshUi);
 
     renderAllPet3DThumbnails(DEFAULT_SETTINGS, (partial) => setThumbs((prev) => ({ ...prev, ...partial })))
       .then(setThumbs)
@@ -227,7 +224,6 @@ export const SettingsApp: React.FC = () => {
     const unsubs = [
       listen<CatSettings>('settings-changed', (ev) => setSettings(ev.payload)),
       listen<FeedState>('feed-state', (ev) => setFeedState(ev.payload)),
-      listen<UiAccessStatus>('uiaccess-status-changed', (ev) => setUiAccess(ev.payload)),
       listen<UpdateInfo>('update-available', (ev) => setUpdateInfo(ev.payload)),
       listen<UpdateInfo>('update-checked', (ev) => {
         setCheckingUpdate(false);
@@ -245,7 +241,6 @@ export const SettingsApp: React.FC = () => {
       }),
     ];
     return () => {
-      window.removeEventListener('focus', refreshUi);
       unsubs.forEach((p) => p.then((u) => u()));
     };
   }, []);
@@ -700,88 +695,6 @@ export const SettingsApp: React.FC = () => {
                     {o.label}
                   </button>
                 ))}
-              </div>
-            </section>
-
-            <section className="kc-card">
-              <div className="kc-card-head">
-                <h2>Over Taskbar &amp; Admin Apps</h2>
-                {uiAccess && (
-                  <span className={`kc-chip ${uiAccess.helperRunning ? 'is-live' : ''}`}>
-                    {uiAccess.helperRunning ? 'Helper Live' : uiAccess.installed ? 'Installed' : uiAccess.sdkReady ? 'Ready' : 'SDK missing'}
-                  </span>
-                )}
-              </div>
-              <span className="kc-hint">
-                Installs a tiny signed pure-Win32 helper (128 KB, zero WebView2) into Program Files\KittyCursor so your pet floats above Task Manager &amp; Admin apps while WebView2 stays fully sandboxed.
-              </span>
-              <div className="kc-btn-row">
-                <button
-                  type="button"
-                  className="kc-btn kc-btn-primary"
-                  disabled={uiAccessBusy || (uiAccess !== null && !uiAccess.sdkReady)}
-                  onClick={async () => {
-                    setUiAccessBusy(true);
-                    try {
-                      await invoke('run_uiaccess_action', { action: 'install' });
-                      flash('Approve UAC prompt to install helper');
-                      window.setTimeout(async () => {
-                        try {
-                          await invoke('run_uiaccess_action', { action: 'start' });
-                        } catch {}
-                        invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
-                      }, 4500);
-                    } catch (err) {
-                      flash(String(err));
-                    } finally {
-                      setUiAccessBusy(false);
-                    }
-                  }}
-                >
-                  {uiAccess?.installed ? 'Update Helper' : 'Enable UIAccess'}
-                </button>
-                {uiAccess?.installed && !uiAccess?.helperRunning && (
-                  <button
-                    type="button"
-                    className="kc-btn"
-                    disabled={uiAccessBusy}
-                    onClick={async () => {
-                      setUiAccessBusy(true);
-                      try {
-                        await invoke('run_uiaccess_action', { action: 'start' });
-                        flash('UIAccess helper started');
-                        invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
-                      } catch (err) {
-                        flash(String(err));
-                      } finally {
-                        setUiAccessBusy(false);
-                      }
-                    }}
-                  >
-                    Start Helper
-                  </button>
-                )}
-                {uiAccess?.installed && (
-                  <button
-                    type="button"
-                    className="kc-btn"
-                    disabled={uiAccessBusy}
-                    onClick={async () => {
-                      setUiAccessBusy(true);
-                      try {
-                        await invoke('run_uiaccess_action', { action: 'uninstall' });
-                        flash('Approve UAC prompt to uninstall');
-                        window.setTimeout(() => invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {}), 3500);
-                      } catch (err) {
-                        flash(String(err));
-                      } finally {
-                        setUiAccessBusy(false);
-                      }
-                    }}
-                  >
-                    Uninstall
-                  </button>
-                )}
               </div>
             </section>
 

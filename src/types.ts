@@ -131,13 +131,6 @@ export interface PerchTarget {
   y: number;
 }
 
-export interface UiAccessStatus {
-  installed: boolean;
-  runningFromUiAccess: boolean;
-  helperRunning: boolean;
-  sdkReady: boolean;
-}
-
 export const DEFAULT_SETTINGS: CatSettings = {
   enabled: true,
   hideOsCursor: true,

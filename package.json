@@ -1,12 +1,11 @@
 {
   "name": "kitty-cursor",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:helper": "cargo build --release --manifest-path src-tauri/uiaccess-helper/Cargo.toml",
     "preview": "vite preview",
     "dev:web": "vite --config vite.web.config.ts",
     "build:web": "tsc && vite build --config vite.web.config.ts",

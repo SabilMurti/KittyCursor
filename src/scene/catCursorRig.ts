@@ -27,7 +27,8 @@ export type CatAnimState =
   | 'scratch_ear'
   | 'stalk'
   | 'pounce'
-  | 'eat';
+  | 'eat'
+  | 'typing';
 
 export interface CatJoints {
   root: THREE.Group;

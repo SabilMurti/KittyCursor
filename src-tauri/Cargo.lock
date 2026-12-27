@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "kitty-cursor"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "dirs 5.0.1",
  "serde",
