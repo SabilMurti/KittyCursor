@@ -358,10 +358,22 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+fn write_crash_log(kind: &str, msg: &str) {
+    let Some(dir) = settings::config_dir() else { return };
+    let _ = fs::create_dir_all(&dir);
+    let log_path = dir.join("last-error.log");
+    let truncated: String = msg.chars().take(1800).collect();
+    let ui = uiaccess::is_uiaccess_context();
+    let body = format!("[{kind}] uiaccess={ui} exe={}\n{truncated}\n",
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
+    let _ = fs::write(log_path, body);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        write_crash_log("panic", &info.to_string());
         win_input::restore_os_cursor();
         prev_hook(info);
     }));
@@ -371,13 +383,31 @@ pub fn run() {
     // Configure real WebView2 GPU acceleration flags BEFORE browser engine initializes
     #[cfg(windows)]
     {
+        let uiaccess_mode = uiaccess::is_uiaccess_context();
+        if uiaccess_mode && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+            if let Some(local_data) = dirs::data_local_dir() {
+                let udf = local_data.join("KittyCursor").join("EBWebView-UIAccess");
+                if fs::create_dir_all(&udf).is_ok() {
+                    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", udf);
+                }
+            }
+        }
+
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             let gpu_flags = match initial.gpu_mode.as_str() {
                 "high" => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --enable-accelerated-2d-canvas --enable-webgl",
                 "eco" => "--disable-gpu-vsync --enable-low-power-gpu-acceleration",
                 _ => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl",
             };
-            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", gpu_flags);
+            // On Windows 11 24H2/25H2, WebView2's Chromium sandbox can fail under a uiAccess="true"
+            // token with 0x80070057 / 0x8000FFFF. Only disable the sandbox in UIAccess mode;
+            // normal KittyCursor keeps full sandboxing ON.
+            let args = if uiaccess_mode {
+                format!("{gpu_flags} --no-sandbox")
+            } else {
+                gpu_flags.to_string()
+            };
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
         }
     }
 
@@ -676,7 +706,12 @@ pub fn run() {
             quit_app,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building KittyCursor")
+        .unwrap_or_else(|err| {
+            let msg = format!("error while building KittyCursor: {err}");
+            write_crash_log("build", &msg);
+            win_input::restore_os_cursor();
+            panic!("{msg}");
+        })
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 keep_awake::stop();

@@ -38,18 +38,76 @@ fn has_sdk_tool(name: &str) -> bool {
     false
 }
 
+#[cfg(windows)]
+pub fn has_uiaccess_token() -> bool {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_UI_ACCESS: i32 = 26; // TOKEN_INFORMATION_CLASS::TokenUIAccess
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process_handle: Handle, desired_access: u32, token_handle: *mut Handle) -> i32;
+        fn GetTokenInformation(
+            token_handle: Handle,
+            token_info_class: i32,
+            token_info: *mut c_void,
+            token_info_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    unsafe {
+        let mut token: Handle = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 || token.is_null() {
+            return false;
+        }
+        let mut ui_access: u32 = 0;
+        let mut ret_len: u32 = 0;
+        let ok = GetTokenInformation(
+            token,
+            TOKEN_UI_ACCESS,
+            (&mut ui_access as *mut u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+            &mut ret_len,
+        );
+        let _ = CloseHandle(token);
+        ok != 0 && ui_access != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn has_uiaccess_token() -> bool {
+    false
+}
+
+pub fn is_running_from_program_files() -> bool {
+    let dir = install_dir();
+    std::env::current_exe()
+        .ok()
+        .map(|exe| {
+            let e = exe.to_string_lossy().to_lowercase();
+            let d = dir.to_string_lossy().to_lowercase();
+            e.starts_with(&d)
+        })
+        .unwrap_or(false)
+}
+
+pub fn is_uiaccess_context() -> bool {
+    has_uiaccess_token() || is_running_from_program_files()
+}
+
 pub fn status() -> UiAccessStatus {
     let dir = install_dir();
     let target = dir.join("kitty-cursor.exe");
     let installed = target.is_file();
-    let running_from_ui_access = std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            let e = exe.to_string_lossy().to_lowercase();
-            let d = dir.to_string_lossy().to_lowercase();
-            Some(e.starts_with(&d))
-        })
-        .unwrap_or(false);
+    let running_from_ui_access = is_uiaccess_context();
 
     #[cfg(windows)]
     let sdk_ready = has_sdk_tool("mt.exe") && has_sdk_tool("signtool.exe");

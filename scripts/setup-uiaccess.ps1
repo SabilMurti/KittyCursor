@@ -149,8 +149,19 @@ try {
   Write-Host "Start Menu shortcut created at    : $ShortcutPath"
   Write-Host "Cert thumbprint                   : $($cert.Thumbprint)"
   if ($LaunchAfter) {
-    Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir
-    Start-Sleep -Seconds 2
+    $proc = Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir -PassThru
+    Start-Sleep -Seconds 3
+    if ($proc.HasExited) {
+      Write-Host "ERROR: KittyCursor (UIAccess) exited immediately (exit code $($proc.ExitCode))." -ForegroundColor Red
+      $logFile = Join-Path $env:APPDATA 'KittyCursor\last-error.log'
+      if (Test-Path $logFile) {
+        Write-Host "--- last-error.log ---" -ForegroundColor Yellow
+        Get-Content $logFile
+      }
+      Read-Host 'Press Enter to close'
+      exit 1
+    }
+    Write-Host "SUCCESS: KittyCursor (UIAccess) is running (PID $($proc.Id))." -ForegroundColor Green
   }
 }
 finally {
