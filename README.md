@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.4.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.4.2_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -133,6 +133,11 @@ npx tauri build
 │   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
+
+## v1.4.2 Highlights
+- **Full 3D Default (Zero Jitter):** Switched default renderer back to **`3D Cat`** (`compactOverlay: false`) inside a static fullscreen WebGL layer — eliminating `SetWindowPos` window-tracking jitter and awkward front-facing 2D legs. (`2D Animals` remains available as an optional mode.)
+- **Dynamic 360° Cursor-Directed Slaps & Reaches (3D & 2D):** Clicking above, below, left, or right of the pet snaps `targetYaw` toward the exact cursor vector and dynamically pitches the head, torso, and active paw(s) — punching **upward** when clicking above, slamming **downward** when clicking below, and reaching straight toward the cursor while dragging.
+- **Top-Right / Tall-Ear Clip Fix (Bunny & All Species):** Widened edge clamps (`padTop = 70 * effScale + 4`, `padBottom = 52 * effScale`, `padX = 48 * effScale`) and compact window padding (`102 * max(0.84, sc)`) so even mid-hop **Bunny** ears never clip at `y = 0` or top-right corners.
 
 ## v1.4.1 Highlights
 - **True 2.5D Articulated Procedural Rig:** Upgraded 2D species renderer from flat front-facing capsules to a 24°-elevated orthographic 3D-joint rig with painter's-algorithm depth sorting, soft translucent limb seams (zero sausage-tube caps), cute white socks, and crisp 360° side/front/back profiles across all 12 species.

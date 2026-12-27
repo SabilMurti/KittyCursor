@@ -229,6 +229,20 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let perchTarget: PerchTarget | null = null;
       let audioPeak = 0;
       let smoothPeak = 0;
+      let aimPitch = -0.2;
+      let aimReach = 0.95;
+
+      const updateAimToward = (cx: number, cy: number) => {
+        const adx = cx - posX;
+        const ady = cy - posY;
+        const dist = Math.hypot(adx, ady);
+        const norm = 84 * Math.max(0.75, settings.scale);
+        aimPitch = Math.max(-1, Math.min(1, (posY - cy) / norm));
+        aimReach = Math.max(0.45, Math.min(1.35, dist / norm));
+        if (dist > 6) {
+          targetYaw = Math.atan2(adx, ady);
+        }
+      };
 
       const showBreakToast = () => {
         if (!toastEl) return;
@@ -669,6 +683,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
           isLeftHeld = true;
           dragDist = 0;
+          updateAimToward(x, y);
           catSfx.pawSlap(false);
           triggerAction('left_paw', 280);
         }
@@ -679,12 +694,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (events & EVT_RIGHT_DOWN) {
           lastMoveAt = now;
           wasSleeping = false;
+          updateAimToward(x, y);
           catSfx.pawSlap(true);
           triggerAction('right_paw', 280);
         }
         if (events & (EVT_MIDDLE_DOWN | EVT_DBLCLICK)) {
           lastMoveAt = now;
           wasSleeping = false;
+          updateAimToward(x, y);
           catSfx.bothSlap();
           triggerAction('both_paws', 340);
         }
@@ -871,7 +888,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           );
           const goalX = isPerching && perchTarget ? perchTarget.x : targetX - dirX * pawReach;
           const goalY = isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 36 * sc - dirY * (pawReach * 0.42);
-          const springRate = isPerching ? 3.8 : 11.5 * settings.speed;
+          const isSlapAnim = overrideState === 'left_paw' || overrideState === 'right_paw' || overrideState === 'both_paws';
+          const springRate = isSlapAnim ? 2.4 : isPerching ? 3.8 : 11.5 * settings.speed;
           const springK = 1 - Math.exp(-dt * springRate);
 
           const nextX = posX + (goalX - posX) * springK;
@@ -935,8 +953,12 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           if (wiggleEl) wiggleEl.classList.toggle('is-visible', curState === 'purr_turn' && showFx);
           if (noteEl) noteEl.classList.toggle('is-visible', curState === 'meow' && showFx);
 
+          if (isLeftHeld && dragDist > 14) {
+            updateAimToward(targetX, targetY);
+          }
+          const isStriking = curState === 'left_paw' || curState === 'right_paw' || curState === 'both_paws';
           const yawDiff = shortestAngleDiff(facingYaw, targetYaw);
-          facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
+          facingYaw += yawDiff * (1 - Math.exp(-dt * (isStriking ? 28.0 : 12.5 * settings.speed)));
 
           if (curState !== prevState) {
             prevState = curState;
@@ -975,6 +997,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               typingHold,
               typingHappy,
               beatBounce: smoothPeak,
+              aimPitch,
+              aimReach,
               hoverInteractive: false,
               reducedMotion: false,
             });

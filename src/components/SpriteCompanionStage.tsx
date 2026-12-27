@@ -169,6 +169,20 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
       let lastLaserAt = 0;
       let lastShakeAt = 0;
       let rapidClicks: number[] = [];
+      let aimPitch = -0.2;
+      let aimReach = 0.9;
+
+      const updateAimToward = (cx: number, cy: number, snapYaw: boolean) => {
+        const adx = cx - posX;
+        const ady = cy - posY;
+        const dist = Math.hypot(adx, ady);
+        const norm = 68 * Math.max(0.75, settings.scale);
+        aimPitch = Math.max(-1, Math.min(1, (posY - cy) / norm));
+        aimReach = Math.max(0.45, Math.min(1.35, dist / norm));
+        if (snapYaw && dist > 6) {
+          targetYaw = Math.atan2(adx, ady);
+        }
+      };
 
       // Typing & audio beat state
       let typingTap = 0;
@@ -340,6 +354,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
           lastDownX = x;
           lastDownY = y;
           lastMoveAt = now;
+          updateAimToward(x, y, true);
           // Rapid 5-click happy meow easter egg (inspired by cat-cursor-win!)
           rapidClicks.push(now);
           rapidClicks = rapidClicks.filter((t) => now - t < 1600);
@@ -364,12 +379,14 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         }
         if (events & EVT_RIGHT_DOWN) {
           lastMoveAt = now;
+          updateAimToward(x, y, true);
           catSfx.pawSlap(true);
           triggerAction('right_paw', 310);
           spawnTick(x, y, 'right');
         }
         if ((events & EVT_MIDDLE_DOWN) || (events & EVT_DBLCLICK)) {
           lastMoveAt = now;
+          updateAimToward(x, y, true);
           catSfx.bothSlap();
           triggerAction('both_paws', 440);
           spawnTick(x, y, 'both');
@@ -437,8 +454,8 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
             viewH = h;
           }
           const eff = Math.max(0.55, settings.scale) * 1.15;
-          posX = Math.max(Math.ceil(42 * eff), Math.min(viewW - Math.ceil(42 * eff), posX));
-          posY = Math.max(Math.ceil(50 * eff), Math.min(viewH - Math.ceil(48 * eff), posY));
+          posX = Math.max(Math.ceil(48 * eff), Math.min(viewW - Math.ceil(48 * eff), posX));
+          posY = Math.max(Math.ceil(70 * eff) + 4, Math.min(viewH - Math.ceil(52 * eff), posY));
         },
         clampBounds: () => {
           if (!compactMode) {
@@ -446,8 +463,8 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
             viewH = window.innerHeight;
           }
           const eff = Math.max(0.55, settings.scale) * 1.15;
-          posX = Math.max(Math.ceil(42 * eff), Math.min(viewW - Math.ceil(42 * eff), posX));
-          posY = Math.max(Math.ceil(50 * eff), Math.min(viewH - Math.ceil(48 * eff), posY));
+          posX = Math.max(Math.ceil(48 * eff), Math.min(viewW - Math.ceil(48 * eff), posX));
+          posY = Math.max(Math.ceil(70 * eff) + 4, Math.min(viewH - Math.ceil(52 * eff), posY));
         },
         setPerchTarget: (t) => { perchTarget = t; },
         setAudioPeak: (p) => { audioPeak = Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0; },
@@ -520,9 +537,9 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         const dirX = Math.sin(facingYaw);
         const dirY = Math.cos(facingYaw);
         const effScale = Math.max(0.55, sc) * 1.15;
-        const padX = Math.ceil(42 * effScale);
-        const padTop = Math.ceil(50 * effScale);
-        const padBottom = Math.ceil(48 * effScale);
+        const padX = Math.ceil(48 * effScale);
+        const padTop = Math.ceil(70 * effScale) + 4;
+        const padBottom = Math.ceil(52 * effScale);
         // Subtle tooltip-courtesy back-up when idle (inspired by enorsona/cat-cursor!)
         const idleBack = !isEatingGoal && !isPerching && idleSecs > 2.2 ? Math.min(18 * sc, (idleSecs - 2.2) * 5) : 0;
         const offset = settings.offsetPx * sc + idleBack;
@@ -530,7 +547,8 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         const rawGoalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 22 * sc - dirY * offset * 0.4;
         const goalX = Math.max(padX, Math.min(viewW - padX, rawGoalX));
         const goalY = Math.max(padTop, Math.min(viewH - padBottom, rawGoalY));
-        const rate = isPerching || isEatingGoal ? 4.2 : 11.2 * settings.speed;
+        const isSlapAnim = overrideState === 'left_paw' || overrideState === 'right_paw' || overrideState === 'both_paws';
+        const rate = isSlapAnim ? 2.4 : isPerching || isEatingGoal ? 4.2 : 11.2 * settings.speed;
         const k = 1 - Math.exp(-dt * rate);
         const nx = Math.max(padX, Math.min(viewW - padX, posX + (goalX - posX) * k));
         const ny = Math.max(padTop, Math.min(viewH - padBottom, posY + (goalY - posY) * k));
@@ -539,9 +557,16 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
         posX = nx;
         posY = ny;
 
-        // Smooth facing yaw
+        // Keep aim vector fresh during live drag/scratch; slap freezes target at click instant!
+        if (isLeftHeld && dragDist > 14) {
+          updateAimToward(targetX, targetY, true);
+        }
+
+        // Smooth facing yaw (snappier instant pivot during dynamic cursor-directed slap!)
+        const isStriking = curState === 'left_paw' || curState === 'right_paw' || curState === 'both_paws';
+        const yawRate = isStriking ? 28.0 : 12.5 * settings.speed;
         const yawDiff = Math.atan2(Math.sin(targetYaw - facingYaw), Math.cos(targetYaw - facingYaw));
-        facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
+        facingYaw += yawDiff * (1 - Math.exp(-dt * yawRate));
 
         // Update decay channels
         petScore = Math.max(0, petScore - dt * 0.9);
@@ -649,7 +674,7 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
             winW = viewW;
             winH = viewH;
           } else {
-            const pad = Math.round(92 * Math.max(0.75, sc));
+            const pad = Math.round(102 * Math.max(0.84, sc));
             let minX = posX - pad;
             let maxX = posX + pad;
             let minY = posY - pad;
@@ -750,6 +775,8 @@ export const SpriteCompanionStage = forwardRef<CatCursorStageHandle, SpriteCompa
               typingBlink: typingBlinkPulse,
               typingHappy,
               beatBounce: smoothPeak,
+              aimPitch,
+              aimReach,
               outlineStyle: settings.outlineStyle,
               accessory: settings.accessory,
               showBones: settings.showBones,

@@ -32,6 +32,8 @@ export interface ProceduralInput {
   typingHold?: number;   // 0..1 lingers ~0.85s while actively typing
   typingHappy?: boolean; // brief ^_^ happy squint during sustained typing bursts
   beatBounce?: number;   // 0..1 audio peak bounce from system output meter
+  aimPitch?: number;     // -1 = cursor below cat, 0 = level, +1 = cursor above cat
+  aimReach?: number;     // 0.45..1.35 normalized distance to click point
   hoverInteractive: boolean;
   reducedMotion: boolean;
 }
@@ -364,6 +366,12 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         const other = isL ? 'R' : 'L';
         const u = clamp(stateTime / 0.26, 0, 1);
 
+        // Dynamic cursor-directed slap pitch/reach! (+1 = click ABOVE cat -> punch high up!)
+        const aimP = clamp(input.aimPitch ?? -0.2, -1, 1);
+        const aimR = clamp(input.aimReach ?? 0.95, 0.45, 1.35);
+        const upBias = -aimP * 0.72; // negative FL_Up X-rotation lifts paw higher!
+        const reachScale = 1 + 0.34 * aimR;
+
         if (u < 0.24) {
           // Lightning overhead wind-up beside the ears!
           const k = u / 0.24;
@@ -375,8 +383,8 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setT('Hips', -0.22 * ek);
           setT('Spine_01', -0.08 * ek);
           setT('Spine_02', -0.06 * ek, -sgn * 0.18 * ek, 0);
-          setT('Head', 0.14 * ek, sgn * 0.12 * ek, sgn * 0.09 * ek);
-          setT(`FL_Up_${side}`, -2.95 * ek, 0, sgn * 0.40 * ek, undefined, 1 + 0.62 * Math.min(1, k * 1.4));
+          setT('Head', (0.14 - aimP * 0.28) * ek, sgn * 0.12 * ek, sgn * 0.09 * ek);
+          setT(`FL_Up_${side}`, (-2.95 + aimP * 0.25) * ek, 0, sgn * 0.40 * ek, undefined, 1 + 0.62 * Math.min(1, k * 1.4));
           setT(`FL_Low_${side}`, -0.10 * ek);
           setT(`FL_Up_${other}`, 0.28 * ek);
           setT('Ear_L', -0.18 * ek);
@@ -384,19 +392,20 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           setTailWave(0.22 * ek, 4.4, 0.18, elapsed, 0, 0.4);
           setEyes(1.18);
         } else if (u < 0.42) {
-          // BLISTERING 45ms DOWNWARD SMASH into the ground (pure cartoon smear impact!)
+          // BLISTERING 45ms STRIKE dynamically aimed toward cursor height & direction!
           const k = (u - 0.24) / 0.18;
           const sm = Math.min(1, k * 2.2);
           const snap = sm * sm * sm;
+          const endAngle = -1.36 + upBias;
           dampRate = 62;
-          hipsOffset.y = 0.14 * (1 - snap) - 0.08 * snap;
-          shadowLift = 0.12 * (1 - snap);
-          targetSquash = 1.18 - 0.46 * snap; // HEAVY 0.72 cartoon floor pancake!
-          setT('Hips', -0.22 + 0.44 * snap);
-          setT('Spine_01', -0.08 + 0.22 * snap);
-          setT('Spine_02', -0.06 + 0.22 * snap, sgn * 0.16 * snap, 0);
-          setT('Head', 0.14 - 0.04 * snap, -sgn * 0.08 * snap, 0);
-          setT(`FL_Up_${side}`, -2.95 + 1.59 * snap, 0, sgn * (0.40 - 0.34 * snap), undefined, 1.62 - 0.20 * snap);
+          hipsOffset.y = 0.14 * (1 - snap) + (-0.08 + Math.max(0, aimP) * 0.14) * snap;
+          shadowLift = Math.max(0, 0.12 * (1 - snap) + Math.max(0, aimP) * 0.10 * snap);
+          targetSquash = 1.18 + (-0.46 + Math.max(0, aimP) * 0.28) * snap;
+          setT('Hips', -0.22 + (0.44 - Math.max(0, aimP) * 0.40) * snap);
+          setT('Spine_01', -0.08 + (0.22 - aimP * 0.18) * snap);
+          setT('Spine_02', -0.06 + (0.22 - aimP * 0.20) * snap, sgn * 0.16 * snap, 0);
+          setT('Head', 0.14 + (-0.04 - aimP * 0.36) * snap, -sgn * 0.08 * snap, 0);
+          setT(`FL_Up_${side}`, -2.95 + (2.95 + endAngle) * snap, 0, sgn * (0.40 - 0.34 * snap), undefined, 1.62 - (0.62 - (reachScale - 1)) * snap);
           setT(`FL_Low_${side}`, -0.10 + 0.28 * snap);
           setT(`FL_Up_${other}`, 0.28 * snap);
           setT(`BL_Up_${side}`, 0.20 * snap);
@@ -406,15 +415,16 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           eyeMood = 'happy';
           if (k > 0.22) impactFx = isL ? 'left' : 'right';
         } else if (u < 0.60) {
-          // Crisp weighty impact hold (makes the slap feel genuinely HARD!)
+          // Crisp weighty impact hold at dynamic cursor height!
+          const endAngle = -1.36 + upBias;
           dampRate = 32;
-          hipsOffset.y = -0.085;
-          targetSquash = 0.74;
-          setT('Hips', 0.22);
-          setT('Spine_01', 0.14);
-          setT('Spine_02', 0.16, sgn * 0.14, 0);
-          setT('Head', 0.10, -sgn * 0.06, 0);
-          setT(`FL_Up_${side}`, -1.36, 0, sgn * 0.06, undefined, 1.42);
+          hipsOffset.y = -0.085 + Math.max(0, aimP) * 0.14;
+          targetSquash = 0.74 + Math.max(0, aimP) * 0.24;
+          setT('Hips', 0.22 - Math.max(0, aimP) * 0.38);
+          setT('Spine_01', 0.14 - aimP * 0.18);
+          setT('Spine_02', 0.16 - aimP * 0.20, sgn * 0.14, 0);
+          setT('Head', 0.10 - aimP * 0.36, -sgn * 0.06, 0);
+          setT(`FL_Up_${side}`, endAngle, 0, sgn * 0.06, undefined, reachScale);
           setT(`FL_Low_${side}`, 0.18);
           setT(`FL_Up_${other}`, 0.28);
           setT(`BL_Up_${side}`, 0.20);
@@ -444,6 +454,11 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       } else if (state === 'both_paws') {
         // SUPER FAST HEAVY DOUBLE-PAW GROUND SLAM! (0.32s total!)
         const u = clamp(stateTime / 0.32, 0, 1);
+        // Dynamic cursor-directed double slam! (+1 = ABOVE -> punch upward, -1 = BELOW -> ground slam!)
+        const aimP = clamp(input.aimPitch ?? -0.2, -1, 1);
+        const aimR = clamp(input.aimReach ?? 0.95, 0.45, 1.35);
+        const endAngle = -1.36 - aimP * 0.68;
+        const reachExt = 1 + 0.34 * aimR;
         if (u < 0.26) {
           const k = u / 0.26;
           const ek = easeOutBack(Math.min(1, k * 1.18));
@@ -454,10 +469,10 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           targetSquash = 1 + 0.20 * Math.min(1, k * 1.35);
           setT('Hips', -0.32 * ek);
           setT('Spine_01', -0.10 * ek);
-          setT('Head', 0.18 * ek);
-          setT('FL_Up_L', -2.90 * ek, 0, -0.38 * ek, undefined, ext);
+          setT('Head', (0.18 - aimP * 0.28) * ek);
+          setT('FL_Up_L', (-2.90 + aimP * 0.22) * ek, 0, -0.38 * ek, undefined, ext);
           setT('FL_Low_L', -0.10 * ek);
-          setT('FL_Up_R', -2.90 * ek, 0, 0.38 * ek, undefined, ext);
+          setT('FL_Up_R', (-2.90 + aimP * 0.22) * ek, 0, 0.38 * ek, undefined, ext);
           setT('FL_Low_R', -0.10 * ek);
           setT('BL_Up_L', 0.34 * ek);
           setT('BL_Up_R', 0.34 * ek);
@@ -467,18 +482,18 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           const k = (u - 0.26) / 0.18;
           const s = Math.min(1, k * 2.3);
           const snap = s * s * s;
-          const ext = 1.56 - 0.18 * snap;
+          const ext = 1.56 - (0.56 - (reachExt - 1)) * snap;
           dampRate = 62;
-          hipsOffset.y = 0.20 * (1 - snap) - 0.095 * snap;
-          shadowLift = 0.16 * (1 - snap);
-          targetSquash = 1.20 - 0.48 * snap; // HEAVY double smash squash!
-          setT('Hips', -0.32 + 0.58 * snap);
-          setT('Spine_01', -0.10 + 0.24 * snap);
-          setT('Spine_02', 0.18 * snap);
-          setT('Head', 0.18 - 0.08 * snap);
-          setT('FL_Up_L', -2.90 + 1.54 * snap, 0, -0.38 + 0.28 * snap, undefined, ext);
+          hipsOffset.y = 0.20 * (1 - snap) + (-0.095 + Math.max(0, aimP) * 0.15) * snap;
+          shadowLift = Math.max(0, 0.16 * (1 - snap) + Math.max(0, aimP) * 0.10 * snap);
+          targetSquash = 1.20 + (-0.48 + Math.max(0, aimP) * 0.26) * snap;
+          setT('Hips', -0.32 + (0.58 - Math.max(0, aimP) * 0.42) * snap);
+          setT('Spine_01', -0.10 + (0.24 - aimP * 0.18) * snap);
+          setT('Spine_02', (0.18 - aimP * 0.20) * snap);
+          setT('Head', 0.18 + (-0.08 - aimP * 0.34) * snap);
+          setT('FL_Up_L', -2.90 + (2.90 + endAngle) * snap, 0, -0.38 + 0.28 * snap, undefined, ext);
           setT('FL_Low_L', -0.10 + 0.28 * snap);
-          setT('FL_Up_R', -2.90 + 1.54 * snap, 0, 0.38 - 0.28 * snap, undefined, ext);
+          setT('FL_Up_R', -2.90 + (2.90 + endAngle) * snap, 0, 0.38 - 0.28 * snap, undefined, ext);
           setT('FL_Low_R', -0.10 + 0.28 * snap);
           setTailWave(0.38 * snap, 4.0, 0.14, elapsed, 0, 0.4);
           setEyes(0.24);
@@ -486,14 +501,14 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           if (k > 0.2) impactFx = 'both';
         } else if (u < 0.62) {
           dampRate = 32;
-          hipsOffset.y = -0.095;
-          targetSquash = 0.72;
-          setT('Hips', 0.26);
-          setT('Spine_01', 0.14);
-          setT('Spine_02', 0.18);
-          setT('FL_Up_L', -1.36, 0, -0.10, undefined, 1.38);
+          hipsOffset.y = -0.095 + Math.max(0, aimP) * 0.15;
+          targetSquash = 0.72 + Math.max(0, aimP) * 0.24;
+          setT('Hips', 0.26 - Math.max(0, aimP) * 0.40);
+          setT('Spine_01', 0.14 - aimP * 0.18);
+          setT('Spine_02', 0.18 - aimP * 0.20);
+          setT('FL_Up_L', endAngle, 0, -0.10, undefined, reachExt);
           setT('FL_Low_L', 0.18);
-          setT('FL_Up_R', -1.36, 0, 0.10, undefined, 1.38);
+          setT('FL_Up_R', endAngle, 0, 0.10, undefined, reachExt);
           setT('FL_Low_R', 0.18);
           setTailWave(0.38, 3.4, 0.12, elapsed, 0, 0.4);
           setEyes(0.24);
@@ -565,22 +580,23 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.08);
         if (u > 0.15 && u < 0.85) impactFx = 'whip';
       } else if (state === 'drag_grab') {
-        // Exact reference "Drag yarn" adorable deep play-bow stretch! (hips high, chest low, front paws flat far ahead!)
+        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1);
+        // Play-bow drag pose dynamically leaning toward dragged cursor height!
         const tug = Math.sin(elapsed * 8.5) * 0.045;
         const tailWag = Math.sin(elapsed * 7.2) * 0.24;
         dampRate = 14;
-        hipsOffset.y = 0.045 + tug * 0.35;
+        hipsOffset.y = 0.045 + Math.max(0, aimP) * 0.06 + tug * 0.35;
         targetSquash = 0.94 - Math.min(0.08, speed * 0.00012);
-        setT('Hips', 0.30 + tug * 0.6);
-        setT('Spine_01', 0.20);
-        setT('Spine_02', -0.08);
-        setT('Head', -0.34 + tug * 0.6, 0, Math.max(-0.16, Math.min(0.16, -velX * 0.0003)));
+        setT('Hips', 0.30 - aimP * 0.26 + tug * 0.6);
+        setT('Spine_01', 0.20 - aimP * 0.14);
+        setT('Spine_02', -0.08 - aimP * 0.16);
+        setT('Head', -0.34 - aimP * 0.34 + tug * 0.6, 0, Math.max(-0.16, Math.min(0.16, -velX * 0.0003)));
         setT('Ear_L', -0.18, 0, -0.07);
         setT('Ear_R', -0.18, 0, 0.07);
-        // Both front paws stretched long & flat far forward gripping tight!
-        setT('FL_Up_L', -1.48 + tug, 0, -0.08, undefined, 1.28);
+        // Both front paws stretched long reaching straight toward cursor height!
+        setT('FL_Up_L', -1.48 - aimP * 0.56 + tug, 0, -0.08, undefined, 1.28);
         setT('FL_Low_L', 0.16);
-        setT('FL_Up_R', -1.48 - tug, 0, 0.08, undefined, 1.28);
+        setT('FL_Up_R', -1.48 - aimP * 0.56 - tug, 0, 0.08, undefined, 1.28);
         setT('FL_Low_R', 0.16);
         // Hind legs braced straight back/up for adorable play-bow silhouette!
         setT('BL_Up_L', 0.14 + tug * 0.4);

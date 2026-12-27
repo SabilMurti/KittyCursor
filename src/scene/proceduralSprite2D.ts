@@ -22,6 +22,8 @@ export interface Sprite2DPetDrawParams {
   typingHappy?: boolean;
   beatBounce?: number;
   blinkOffset?: number;
+  aimPitch?: number;       // -1 = cursor below pet, 0 = level, +1 = cursor above pet
+  aimReach?: number;       // 0.35..1.35 normalized distance to cursor target
   outlineStyle: OutlineStyle;
   accessory: AccessoryType;
   showBones?: boolean;
@@ -296,38 +298,53 @@ function renderRig25D(ctx: CanvasRenderingContext2D, spec: SpeciesSpec, look: Re
   } else if (state === 'left_paw' || state === 'right_paw' || state === 'both_paws') {
     const dur = state === 'both_paws' ? 0.42 : 0.32;
     const u = Math.min(1, stateTime / dur);
-    // Ear-height anticipation raise (0..0.38) -> lightning slam down (0.38..0.72) -> rebound!
-    const raise = u < 0.38 ? Math.sin((u / 0.38) * Math.PI * 0.5) : 1 - Math.min(1, (u - 0.38) / 0.24);
-    const slam = u >= 0.38 && u < 0.78 ? Math.sin(((u - 0.38) / 0.40) * Math.PI) : 0;
+    const aimP = Math.max(-1, Math.min(1, p.aimPitch ?? -0.25)); // +1 = UP, -1 = DOWN
+    const aimR = Math.max(0.45, Math.min(1.35, p.aimReach ?? 0.95));
+    // Anticipation pull-back (0..0.34) -> dynamic strike straight toward mouse (0.34..0.76) -> rebound!
+    const raise = u < 0.34 ? Math.sin((u / 0.34) * Math.PI * 0.5) : 1 - Math.min(1, (u - 0.34) / 0.24);
+    const slam = u >= 0.30 && u < 0.80 ? Math.sin(((u - 0.30) / 0.50) * Math.PI) : 0;
     const useL = state === 'left_paw' || state === 'both_paws';
     const useR = state === 'right_paw' || state === 'both_paws';
-    chest.y += raise * 0.08 - slam * 0.05;
-    head.y += raise * 0.06 - slam * 0.04;
-    squashY = 1 + raise * 0.10 - slam * 0.15;
-    showPads = raise > 0.25;
+
+    // Target paw height & forward reach dynamically follow cursor vertical angle!
+    const strikeY = aimP >= 0
+      ? 0.34 + aimP * 0.62 * aimR   // Cursor ABOVE pet -> punch/reach HIGH UPWARD!
+      : 0.22 + aimP * 0.24 * aimR;  // Cursor BELOW pet -> slam steep DOWNWARD!
+    const strikeZ = bl * (0.85 + 0.68 * aimR * (1 - Math.abs(aimP) * 0.32));
+
+    chest.y += raise * (0.06 + Math.max(0, aimP) * 0.06) + slam * (aimP * 0.08 - 0.02);
+    head.y += raise * 0.05 + slam * (aimP * 0.09);
+    headPitch = -aimP * 0.42 * (raise * 0.4 + slam * 0.9);
+    rootPitch = -aimP * 0.20 * slam;
+    squashY = 1 + raise * 0.10 + slam * (aimP > 0.2 ? 0.08 : -0.14);
+    showPads = raise > 0.22 || (aimP > 0.15 && slam > 0.25);
+
+    const windY = aimP > 0.2 ? 0.12 : 0.62;
     if (useL) {
-      flPaw.y = 0.03 + raise * 0.62 - slam * 0.02;
-      flPaw.z = bl * 0.74 + raise * 0.22 + slam * 0.42;
-      flPaw.x -= raise * 0.14;
+      flPaw.y = 0.03 + raise * windY + slam * (strikeY - 0.03);
+      flPaw.z = bl * 0.74 + raise * 0.18 + slam * (strikeZ - bl * 0.74);
+      flPaw.x -= raise * 0.14 + slam * 0.04;
     }
     if (useR) {
-      frPaw.y = 0.03 + raise * 0.62 - slam * 0.02;
-      frPaw.z = bl * 0.74 + raise * 0.22 + slam * 0.42;
-      frPaw.x += raise * 0.14;
+      frPaw.y = 0.03 + raise * windY + slam * (strikeY - 0.03);
+      frPaw.z = bl * 0.74 + raise * 0.18 + slam * (strikeZ - bl * 0.74);
+      frPaw.x += raise * 0.14 + slam * 0.04;
     }
-    headTilt = state === 'left_paw' ? -0.14 * raise : state === 'right_paw' ? 0.14 * raise : 0;
+    headTilt = state === 'left_paw' ? -0.14 * (raise + slam * 0.5) : state === 'right_paw' ? 0.14 * (raise + slam * 0.5) : 0;
     if (spec.id === 'frog' && slam > 0.2) tongueOut = true;
     if (spec.id === 'duck' && slam > 0.2) mouthOpen = true;
   } else if (state === 'drag_grab') {
-    // Classic adorable play-bow drag pose!
-    chest.y = 0.20;
-    hips.y = 0.36;
-    head.y = 0.44;
+    const aimP = Math.max(-1, Math.min(1, p.aimPitch ?? -0.2));
+    // Classic adorable play-bow drag pose leaning dynamically toward dragged cursor!
+    chest.y = 0.22 + Math.max(0, aimP) * 0.14;
+    hips.y = 0.34 - Math.max(0, aimP) * 0.10;
+    head.y = 0.46 + aimP * 0.12;
     head.z += 0.06;
-    flPaw.z = bl * 1.65;
-    frPaw.z = bl * 1.65;
-    flPaw.y = 0.04;
-    frPaw.y = 0.04;
+    headPitch = -aimP * 0.32;
+    flPaw.z = bl * 1.55;
+    frPaw.z = bl * 1.55;
+    flPaw.y = 0.05 + Math.max(0, aimP) * 0.42;
+    frPaw.y = 0.05 + Math.max(0, aimP) * 0.42;
     blPaw.z = -bl * 1.05;
     brPaw.z = -bl * 1.05;
     tailLift = 0.95;

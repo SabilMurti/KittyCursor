@@ -70,7 +70,7 @@ impl Default for CatSettings {
             custom_fur_hex: "#ee8e35".to_string(),
             custom_stripe_hex: "#c55f14".to_string(),
             fur_style: "fluffy".to_string(),
-            renderer_mode: "sprite2d".to_string(),
+            renderer_mode: "3d".to_string(),
             species: "cat".to_string(),
             accessory: "none".to_string(),
             outline_style: "normal".to_string(),
@@ -78,7 +78,7 @@ impl Default for CatSettings {
             laser_pounce: true,
             companion_count: 0,
             companion_mode: "mini".to_string(),
-            compact_overlay: true,
+            compact_overlay: false,
             typing_rhythm: true,
             window_perch: true,
             music_bounce: false,
@@ -139,7 +139,7 @@ impl CatSettings {
             self.fur_style = "fluffy".to_string();
         }
         if !matches!(self.renderer_mode.as_str(), "sprite2d" | "3d") {
-            self.renderer_mode = "sprite2d".to_string();
+            self.renderer_mode = "3d".to_string();
         }
         if !matches!(
             self.species.as_str(),
