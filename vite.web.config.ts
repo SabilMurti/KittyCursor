@@ -37,6 +37,11 @@ function renamePlaygroundEntry() {
           `  </url>\n` +
           `</urlset>\n`
       );
+
+      writeFileSync(
+        resolve(outDir, 'googled2228830b00f658e.html'),
+        'google-site-verification: googled2228830b00f658e.html'
+      );
     },
   };
 }
