@@ -1,20 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Bone,
-  Cat,
-  Download,
-  Github,
-  Moon,
-  MousePointer2,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-  Sun,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
 import type { CatAnimState } from '../scene/catCursorRig';
+import { renderAllPet3DThumbnails } from '../scene/pet3DThumbnails';
 import { SPECIES_LIST } from '../scene/speciesCatalog';
 import {
   DEFAULT_SETTINGS,
@@ -32,40 +19,16 @@ import {
   type CompanionMode,
   type FurStyle,
   type FurTheme,
-  type FxStyle,
   type OutlineStyle,
-  type RendererMode,
+  type SpeciesId,
   type ToyMode,
 } from '../types';
-import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
-import { SpriteCompanionStage } from './SpriteCompanionStage';
 
+const RELEASES_URL = 'https://github.com/SabilMurti/KittyCursor/releases/latest';
 const REPO_URL = 'https://github.com/SabilMurti/KittyCursor';
-const RELEASES_URL = `${REPO_URL}/releases/latest`;
 
 const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
-  'orange',
-  'black',
-  'cream',
-  'calico',
-  'siamese',
-  'silver_tabby',
-  'gray',
-  'white',
-];
-const THEME_LABELS: Record<Exclude<FurTheme, 'custom'>, string> = {
-  orange: 'Orange',
-  black: 'Tuxedo',
-  cream: 'Cream',
-  calico: 'Calico',
-  siamese: 'Siamese',
-  silver_tabby: 'Silver',
-  gray: 'Gray',
-  white: 'White',
-};
-const RENDERER_OPTS: Array<{ id: RendererMode; label: string }> = [
-  { id: '3d', label: '3D Pets' },
-  { id: 'sprite2d', label: '2D Beta' },
+  'orange', 'black', 'cream', 'calico', 'siamese', 'silver_tabby', 'gray', 'white',
 ];
 const MODEL_OPTS: Array<{ id: FurStyle; label: string }> = [
   { id: 'fluffy', label: 'Fluffy 3D' },
@@ -79,9 +42,9 @@ const ACCESSORY_OPTS: Array<{ id: AccessoryType; label: string }> = [
   { id: 'collar', label: 'Collar' },
 ];
 const OUTLINE_OPTS: Array<{ id: OutlineStyle; label: string }> = [
-  { id: 'normal', label: 'Sticker' },
+  { id: 'normal', label: 'Normal' },
   { id: 'thin', label: 'Thin' },
-  { id: 'none', label: 'Off' },
+  { id: 'none', label: 'None' },
 ];
 const TOY_OPTS: Array<{ id: ToyMode; label: string }> = [
   { id: 'none', label: 'Off' },
@@ -92,505 +55,257 @@ const TOY_OPTS: Array<{ id: ToyMode; label: string }> = [
   { id: 'surprise', label: 'Random' },
 ];
 const COMPANION_MODE_OPTS: Array<{ id: CompanionMode; label: string }> = [
-  { id: 'mini', label: 'Mini' },
+  { id: 'mini', label: 'Mini Clones' },
   { id: 'mixed', label: 'Mixed' },
 ];
-const FX_OPTS: Array<{ id: FxStyle; label: string }> = [
-  { id: 'minimal', label: 'Minimal' },
-  { id: 'soft', label: 'Soft' },
-  { id: 'off', label: 'Off' },
+const ACTION_BTNS: Array<{ state: CatAnimState; label: string }> = [
+  { state: 'left_paw', label: 'Slap L' },
+  { state: 'both_paws', label: 'Both' },
+  { state: 'drag_grab', label: 'Drag' },
+  { state: 'groom', label: 'Groom' },
+  { state: 'loaf', label: 'Loaf' },
+  { state: 'knead', label: 'Knead' },
+  { state: 'tail_chase', label: 'Tail Chase' },
+  { state: 'scratch_ear', label: 'Scratch Ear' },
+  { state: 'pounce', label: 'Pounce' },
+  { state: 'eat', label: 'Eat' },
+  { state: 'purr_turn', label: 'Belly Rub' },
+  { state: 'spin_fall', label: 'Dizzy' },
+  { state: 'meow', label: 'Meow' },
+  { state: 'stretch', label: 'Stretch' },
+  { state: 'sleep', label: 'Sleep' },
 ];
-const ANIMS: Array<{ id: CatAnimState; label: string }> = [
-  { id: 'left_paw', label: 'Slap L' },
-  { id: 'both_paws', label: 'Both' },
-  { id: 'drag_grab', label: 'Drag' },
-  { id: 'groom', label: 'Groom' },
-  { id: 'loaf', label: 'Loaf' },
-  { id: 'knead', label: 'Knead' },
-  { id: 'tail_chase', label: 'Tail Chase' },
-  { id: 'scratch_ear', label: 'Scratch Ear' },
-  { id: 'pounce', label: 'Pounce' },
-  { id: 'eat', label: 'Eat' },
-  { id: 'purr_turn', label: 'Belly Rub' },
-  { id: 'spin_fall', label: 'Dizzy' },
-  { id: 'meow', label: 'Meow' },
-  { id: 'stretch', label: 'Stretch' },
-  { id: 'sleep', label: 'Sleep' },
-];
-
-const INITIAL_PLAYGROUND_SETTINGS: CatSettings = {
-  ...DEFAULT_SETTINGS,
-  scale: 0.92,
-  toyMode: 'yarn',
-  fxStyle: 'minimal',
-  fxEnabled: true,
-  hideOsCursor: false,
-  showHotspot: false,
-  sfxEnabled: true,
-  sfxVolume: 0.45,
-};
 
 export const PlaygroundApp: React.FC = () => {
   const stageRef = useRef<CatCursorStageHandle>(null);
-  const [settings, setSettings] = useState<CatSettings>(INITIAL_PLAYGROUND_SETTINGS);
-  const [activeState, setActiveState] = useState<CatAnimState>('idle');
-  const [dark, setDark] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [hidePointer, setHidePointer] = useState(false);
-  const [beatDemo, setBeatDemo] = useState(false);
-  const [bowlDemo, setBowlDemo] = useState(false);
+  const [settings, setSettings] = useState<CatSettings>({
+    ...DEFAULT_SETTINGS,
+    scale: 0.92,
+    hideOsCursor: false,
+    showHotspot: false,
+    toyMode: 'yarn',
+  });
+  const [thumbs, setThumbs] = useState<Partial<Record<SpeciesId, string>>>({});
+  const [curState, setCurState] = useState<CatAnimState>('idle');
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [darkBg, setDarkBg] = useState(false);
 
   const patch = (partial: Partial<CatSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...partial };
-      if (partial.fxStyle !== undefined) next.fxEnabled = partial.fxStyle !== 'off';
       stageRef.current?.applySettings(next);
       return next;
     });
   };
 
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  }, [dark]);
+    document.documentElement.dataset.theme = darkBg ? 'dark' : 'light';
+  }, [darkBg]);
 
   useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      stageRef.current?.handleInput(e.clientX, e.clientY, 0);
+    renderAllPet3DThumbnails(DEFAULT_SETTINGS, (partial) => setThumbs((prev) => ({ ...prev, ...partial }))).then(setThumbs).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => stageRef.current?.handleInput(e.clientX, e.clientY, 0);
+    const onDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement)?.closest('button, input, a, .pg-panel')) return;
+      const bit = e.button === 0 ? EVT_LEFT_DOWN : e.button === 2 ? EVT_RIGHT_DOWN : e.button === 1 ? EVT_MIDDLE_DOWN : 0;
+      if (bit) stageRef.current?.handleInput(e.clientX, e.clientY, bit);
     };
-    const onDown = (e: PointerEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el?.closest('.pg-ui')) return;
-      const flag = e.button === 2 ? EVT_RIGHT_DOWN : e.button === 1 ? EVT_MIDDLE_DOWN : EVT_LEFT_DOWN;
-      stageRef.current?.handleInput(e.clientX, e.clientY, flag);
-    };
-    const onUp = (e: PointerEvent) => {
-      stageRef.current?.handleInput(e.clientX, e.clientY, EVT_LEFT_UP);
+    const onUp = (e: MouseEvent) => {
+      if (e.button === 0) stageRef.current?.handleInput(e.clientX, e.clientY, EVT_LEFT_UP);
     };
     const onDbl = (e: MouseEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el?.closest('.pg-ui')) return;
+      if ((e.target as HTMLElement)?.closest('button, input, a, .pg-panel')) return;
       stageRef.current?.handleInput(e.clientX, e.clientY, EVT_DBLCLICK);
     };
     const onWheel = (e: WheelEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el?.closest('.pg-ui')) return;
-      const flag = e.deltaY > 0 ? EVT_WHEEL_DOWN : EVT_WHEEL_UP;
-      stageRef.current?.handleInput(e.clientX, e.clientY, flag);
+      if (e.ctrlKey || (e.target as HTMLElement)?.closest('.pg-panel')) return;
+      stageRef.current?.handleInput(e.clientX, e.clientY, e.deltaY >= 0 ? EVT_WHEEL_DOWN : EVT_WHEEL_UP);
     };
-    const onContext = (e: MouseEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (!el?.closest('.pg-ui')) e.preventDefault();
+    const onKey = () => stageRef.current?.handleInput(window.innerWidth * 0.5, window.innerHeight * 0.5, EVT_TYPE_TAP);
+    const onCtx = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement)?.closest('button, input, a, .pg-panel')) e.preventDefault();
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || !settings.typingRhythm) return;
-      stageRef.current?.handleInput(window.innerWidth * 0.42, window.innerHeight * 0.48, EVT_TYPE_TAP);
-    };
-    const onResize = () => stageRef.current?.clampBounds();
-
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('mousemove', onMove, { passive: true });
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('mouseup', onUp);
     window.addEventListener('dblclick', onDbl);
     window.addEventListener('wheel', onWheel, { passive: true });
-    window.addEventListener('contextmenu', onContext);
-    window.addEventListener('keydown', onKeyDown, { passive: true });
-    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('contextmenu', onCtx);
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mouseup', onUp);
       window.removeEventListener('dblclick', onDbl);
       window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('contextmenu', onContext);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('contextmenu', onCtx);
     };
-  }, [settings.typingRhythm]);
-
-  useEffect(() => {
-    if (!beatDemo) {
-      stageRef.current?.setAudioPeak(0);
-      return;
-    }
-    const id = window.setInterval(() => {
-      const t = performance.now() / 1000;
-      const pulse = Math.pow(Math.abs(Math.sin(t * Math.PI * 2.0)), 3);
-      stageRef.current?.setAudioPeak(pulse * 0.82);
-    }, 45);
-    return () => window.clearInterval(id);
-  }, [beatDemo]);
+  }, []);
 
   return (
-    <div className={`pg-shell ${hidePointer ? 'is-cursor-hidden' : ''}`}>
-      {/* Live cat stage rendered directly from the desktop app source */}
-      {settings.rendererMode === '3d' ? (
-        <CatCursorStage
-          ref={stageRef}
-          className="pg-stage"
-          initialSettings={settings}
-          initialPos={{ x: typeof window !== 'undefined' ? window.innerWidth * 0.42 : 520, y: typeof window !== 'undefined' ? window.innerHeight * 0.48 : 340 }}
-          onStateChange={setActiveState}
-        />
-      ) : (
-        <SpriteCompanionStage
-          ref={stageRef}
-          className="pg-stage"
-          initialSettings={settings}
-          onStateChange={setActiveState}
-        />
-      )}
+    <div className={`pg-shell ${settings.hideOsCursor ? 'is-cursor-hidden' : ''}`}>
+      <CatCursorStage
+        ref={stageRef}
+        initialSettings={settings}
+        className="pg-stage"
+        onStateChange={setCurState}
+      />
 
-      {/* Minimal top bar */}
       <header className="pg-topbar pg-ui">
         <div className="pg-brand">
-          <span className="pg-logo" aria-hidden="true">
-            <Cat size={18} />
+          <span className="pg-logo">
+            {thumbs[settings.species] && <img src={thumbs[settings.species]} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />}
           </span>
           <div>
             <strong>KittyCursor</strong>
-            <span className="pg-state-pill">{activeState.replace('_', ' ')}</span>
+            <span className="pg-state-pill">{curState.replace(/_/g, ' ')}</span>
           </div>
         </div>
-
-        <nav className="pg-top-actions">
-          <button
-            type="button"
-            className={`pg-icon-btn ${hidePointer ? 'is-active' : ''}`}
-            onClick={() => setHidePointer((v) => !v)}
-            title="Hide native browser cursor inside playground"
-          >
-            <MousePointer2 size={15} />
-            <span className="pg-btn-label">{hidePointer ? 'Show Arrow' : 'Hide Arrow'}</span>
+        <div className="pg-top-actions">
+          <button type="button" className={`pg-icon-btn ${settings.hideOsCursor ? 'is-active' : ''}`} onClick={() => patch({ hideOsCursor: !settings.hideOsCursor })}>
+            {settings.hideOsCursor ? 'Show Arrow' : 'Hide Arrow'}
           </button>
-          <button
-            type="button"
-            className="pg-icon-btn"
-            onClick={() => patch({ sfxEnabled: !settings.sfxEnabled })}
-            title="Toggle sound effects"
-          >
-            {settings.sfxEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          <button type="button" className="pg-icon-btn" onClick={() => patch({ sfxEnabled: !settings.sfxEnabled })}>
+            {settings.sfxEnabled ? 'SFX On' : 'Muted'}
           </button>
-          <button
-            type="button"
-            className="pg-icon-btn"
-            onClick={() => setDark((d) => !d)}
-            title="Switch light / dark studio"
-          >
-            {dark ? <Sun size={15} /> : <Moon size={15} />}
+          <button type="button" className="pg-icon-btn" onClick={() => setDarkBg((d) => !d)}>
+            {darkBg ? 'Light' : 'Dark'}
           </button>
-          <button
-            type="button"
-            className={`pg-icon-btn ${panelOpen ? 'is-active' : ''}`}
-            onClick={() => setPanelOpen((o) => !o)}
-            title="Toggle controls"
-          >
-            {panelOpen ? <X size={15} /> : <SlidersHorizontal size={15} />}
-            <span className="pg-btn-label">Customize</span>
+          <button type="button" className={`pg-icon-btn ${drawerOpen ? 'is-active' : ''}`} onClick={() => setDrawerOpen((o) => !o)}>
+            {drawerOpen ? 'Close' : 'Customize'}
           </button>
           <a className="pg-btn-primary" href={RELEASES_URL} target="_blank" rel="noreferrer">
-            <Download size={14} />
-            <span>Windows</span>
+            Windows
           </a>
-          <a className="pg-icon-btn" href={REPO_URL} target="_blank" rel="noreferrer" title="GitHub Repository">
-            <Github size={16} />
+          <a className="pg-icon-btn" href={REPO_URL} target="_blank" rel="noreferrer">
+            GitHub
           </a>
-        </nav>
+        </div>
       </header>
 
-      {/* Hero hint centered cleanly in the open canvas */}
-      <div className="pg-hero-copy">
-        <h1>12 procedural sticker pets for your desktop.</h1>
-        <p>
-          Try 2D Animals (zero WebGL) or Fluffy 3D Cat — click to slap, wiggle for Laser Pounce,
-          spawn +2 companions, place the Food Bowl, or play with Yarn, Mouse, Feather &amp; Fish.
-        </p>
+      <section className="pg-hero-copy">
+        <h1>12 adorable 3D sticker pets<br />for your desktop.</h1>
+        <p>Full 3D cel-shaded companions — click to slap, drag in 360°, play with Yarn, Mouse, Feather &amp; Fish, or bring +2 mini friends.</p>
         <div className="pg-hint-row">
           <span><kbd>Click</kbd> Slap</span>
           <span><kbd>Right Click</kbd> Right Paw</span>
           <span><kbd>Scroll</kbd> Scratch / Whip</span>
-          <span><kbd>Rub ↔</kbd> Belly Rub</span>
-          <span><kbd>Shake Fast</kbd> Dizzy</span>
-          <span><kbd>Hold + Drag</kbd> Play Bow</span>
+          <span><kbd>Hold + Drag</kbd> 360° Play Bow</span>
         </div>
-      </div>
+      </section>
 
-      {/* Collapsible Studio Controls Panel */}
-      {panelOpen && (
-        <aside className="pg-panel pg-ui" aria-label="KittyCursor Controls">
+      {drawerOpen && (
+        <aside className="pg-panel">
           <div className="pg-section">
-            <span className="pg-label">Renderer</span>
-            <div className="pg-seg">
-              {RENDERER_OPTS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  className={settings.rendererMode === o.id ? 'is-active' : ''}
-                  onClick={() => patch({ rendererMode: o.id })}
-                >
-                  {o.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="pg-section">
-            <span className="pg-label">Animal (12 Species)</span>
-            <div className="pg-pill-wrap">
+            <span className="pg-label">3D Pets (12 Species)</span>
+            <div className="kc-pet-grid kc-pet-grid-pg">
               {SPECIES_LIST.map((sp) => (
                 <button
                   key={sp.id}
                   type="button"
-                  className={`pg-pill ${settings.species === sp.id ? 'is-active' : ''}`}
+                  title={sp.label}
+                  className={`kc-pet-card ${settings.species === sp.id ? 'is-active' : ''}`}
                   onClick={() => patch({ species: sp.id })}
                 >
-                  <span className="pg-swatch" style={{ background: sp.body }} />
-                  {sp.label}
+                  {thumbs[sp.id] ? (
+                    <img src={thumbs[sp.id]} alt={sp.label} draggable={false} />
+                  ) : (
+                    <span className="kc-pet-fallback" style={{ background: sp.body }} />
+                  )}
                 </button>
               ))}
             </div>
           </div>
 
           {settings.species === 'cat' && (
-            <div className="pg-section">
-              <span className="pg-label">Cat Coat</span>
-              <div className="pg-pill-wrap">
-                {THEME_PRESETS.map((id) => {
-                  const p = FUR_PALETTES[id];
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`pg-pill ${settings.furTheme === id ? 'is-active' : ''}`}
-                      onClick={() => patch({ furTheme: id })}
-                    >
-                      <span className="pg-swatch" style={{ background: p.swatch }} />
-                      {THEME_LABELS[id]}
+            <>
+              <div className="pg-section">
+                <span className="pg-label">3D Model</span>
+                <div className="pg-seg">
+                  {MODEL_OPTS.map((o) => (
+                    <button key={o.id} type="button" className={(settings.furStyle === 'smooth' ? 'smooth' : 'fluffy') === o.id ? 'is-active' : ''} onClick={() => patch({ furStyle: o.id })}>
+                      {o.label}
                     </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  className={`pg-pill ${settings.furTheme === 'custom' ? 'is-active' : ''}`}
-                  onClick={() => patch({ furTheme: 'custom' })}
-                >
-                  <span className="pg-swatch" style={{ background: settings.customFurHex }} />
-                  Custom
-                </button>
-              </div>
-              {settings.furTheme === 'custom' && (
-                <div className="pg-colors">
-                  <label>
-                    Fur <input type="color" value={settings.customFurHex} onChange={(e) => patch({ customFurHex: e.target.value })} />
-                  </label>
-                  <label>
-                    Stripe <input type="color" value={settings.customStripeHex} onChange={(e) => patch({ customStripeHex: e.target.value })} />
-                  </label>
+                  ))}
                 </div>
-              )}
-            </div>
-          )}
-
-          {settings.rendererMode === '3d' && settings.species === 'cat' && (
-            <div className="pg-section">
-              <span className="pg-label">3D Model</span>
-              <div className="pg-seg">
-                {MODEL_OPTS.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    className={(settings.furStyle === 'smooth' ? 'smooth' : 'fluffy') === o.id ? 'is-active' : ''}
-                    onClick={() => patch({ furStyle: o.id })}
-                  >
-                    {o.label}
-                  </button>
-                ))}
               </div>
-            </div>
+              <div className="pg-section">
+                <span className="pg-label">Cat Coat</span>
+                <div className="pg-pill-wrap">
+                  {THEME_PRESETS.map((id) => (
+                    <button key={id} type="button" className={`pg-pill ${settings.furTheme === id ? 'is-active' : ''}`} onClick={() => patch({ furTheme: id })}>
+                      <span className="pg-swatch" style={{ background: FUR_PALETTES[id].swatch }} />
+                      {FUR_PALETTES[id].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
 
           <div className="pg-section">
             <span className="pg-label">Accessory</span>
             <div className="pg-pill-wrap">
               {ACCESSORY_OPTS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  className={`pg-pill ${settings.accessory === o.id ? 'is-active' : ''}`}
-                  onClick={() => patch({ accessory: o.id })}
-                >
+                <button key={o.id} type="button" className={`pg-pill ${settings.accessory === o.id ? 'is-active' : ''}`} onClick={() => patch({ accessory: o.id })}>
                   {o.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="pg-section pg-two-col">
-            <div>
-              <span className="pg-label">Outline</span>
-              <div className="pg-seg">
-                {OUTLINE_OPTS.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    className={settings.outlineStyle === o.id ? 'is-active' : ''}
-                    onClick={() => patch({ outlineStyle: o.id })}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <span className="pg-label">FX Style</span>
-              <div className="pg-seg">
-                {FX_OPTS.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    className={settings.fxStyle === o.id ? 'is-active' : ''}
-                    onClick={() => patch({ fxStyle: o.id })}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
           <div className="pg-section">
-            <div className="pg-row-between">
-              <span className="pg-label">Desktop Toy</span>
-              {settings.toyMode !== 'none' && (
-                <button type="button" className="pg-mini-link" onClick={() => stageRef.current?.resetToy?.()}>
-                  <RotateCcw size={11} /> Reset
-                </button>
-              )}
-            </div>
+            <span className="pg-label">Toy</span>
             <div className="pg-pill-wrap">
               {TOY_OPTS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  className={`pg-pill ${settings.toyMode === o.id ? 'is-active' : ''}`}
-                  onClick={() => patch({ toyMode: o.id })}
-                >
+                <button key={o.id} type="button" className={`pg-pill ${settings.toyMode === o.id ? 'is-active' : ''}`} onClick={() => patch({ toyMode: o.id })}>
                   {o.label}
                 </button>
               ))}
             </div>
           </div>
 
-          {settings.rendererMode === 'sprite2d' && (
-            <div className="pg-section">
-              <span className="pg-label">Companions</span>
-              <div className="pg-seg">
-                {[0, 1, 2].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className={settings.companionCount === n ? 'is-active' : ''}
-                    onClick={() => patch({ companionCount: n })}
-                  >
-                    {n === 0 ? 'Solo' : `+${n}`}
+          <div className="pg-section">
+            <span className="pg-label">3D Companions</span>
+            <div className="pg-seg">
+              {[0, 1, 2].map((n) => (
+                <button key={n} type="button" className={settings.companionCount === n ? 'is-active' : ''} onClick={() => patch({ companionCount: n })}>
+                  {n === 0 ? 'Solo' : `+${n}`}
+                </button>
+              ))}
+            </div>
+            {settings.companionCount > 0 && (
+              <div className="pg-seg" style={{ marginTop: 6 }}>
+                {COMPANION_MODE_OPTS.map((o) => (
+                  <button key={o.id} type="button" className={settings.companionMode === o.id ? 'is-active' : ''} onClick={() => patch({ companionMode: o.id })}>
+                    {o.label}
                   </button>
                 ))}
               </div>
-              {settings.companionCount > 0 && (
-                <div className="pg-seg" style={{ marginTop: 6 }}>
-                  {COMPANION_MODE_OPTS.map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      className={settings.companionMode === o.id ? 'is-active' : ''}
-                      onClick={() => patch({ companionMode: o.id })}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="pg-section">
-            <label className="pg-slider">
-              <span>Size <strong>{Math.round(settings.scale * 100)}%</strong></span>
-              <input type="range" min={0.4} max={1.5} step={0.02} value={settings.scale} onChange={(e) => patch({ scale: Number(e.target.value) })} />
-            </label>
-            <label className="pg-slider">
-              <span>Spring <strong>{settings.speed.toFixed(1)}×</strong></span>
-              <input type="range" min={0.5} max={1.8} step={0.1} value={settings.speed} onChange={(e) => patch({ speed: Number(e.target.value) })} />
-            </label>
-            <label className="pg-slider">
-              <span>3D Tilt <strong>{Math.round(settings.tiltStrength * 100)}%</strong></span>
-              <input type="range" min={0} max={1} step={0.05} value={settings.tiltStrength} onChange={(e) => patch({ tiltStrength: Number(e.target.value) })} />
-            </label>
+            )}
           </div>
 
-          <div className="pg-section pg-inline-toggles">
-            <button
-              type="button"
-              className={`pg-pill ${settings.showBones ? 'is-active' : ''}`}
-              onClick={() => patch({ showBones: !settings.showBones })}
-            >
-              <Bone size={13} /> Show Bones
-            </button>
-            <button
-              type="button"
-              className={`pg-pill ${beatDemo ? 'is-active' : ''}`}
-              onClick={() => {
-                const next = !beatDemo;
-                setBeatDemo(next);
-                patch({ musicBounce: next });
-              }}
-            >
-              Beat Demo
-            </button>
-            <button
-              type="button"
-              className={`pg-pill ${bowlDemo ? 'is-active' : ''}`}
-              onClick={() => {
-                const next = !bowlDemo;
-                setBowlDemo(next);
-                stageRef.current?.setFeedState?.({
-                  active: next,
-                  durationMins: 30,
-                  endsAtMs: next ? Date.now() + 30 * 60_000 : 0,
-                  remainingSecs: next ? 1800 : 0,
-                });
-              }}
-            >
-              Food Bowl
-            </button>
-            <button
-              type="button"
-              className={`pg-pill ${settings.laserPounce ? 'is-active' : ''}`}
-              onClick={() => patch({ laserPounce: !settings.laserPounce })}
-            >
-              Laser Pounce
-            </button>
-            <button
-              type="button"
-              className={`pg-pill ${settings.showHotspot ? 'is-active' : ''}`}
-              onClick={() => patch({ showHotspot: !settings.showHotspot })}
-            >
-              Hotspot
-            </button>
+          <div className="pg-section">
+            <span className="pg-label">Outline</span>
+            <div className="pg-seg">
+              {OUTLINE_OPTS.map((o) => (
+                <button key={o.id} type="button" className={settings.outlineStyle === o.id ? 'is-active' : ''} onClick={() => patch({ outlineStyle: o.id })}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
           </div>
         </aside>
       )}
 
-      {/* Bottom animation trigger dock */}
-      <footer className="pg-dock pg-ui" aria-label="Trigger animations">
+      <footer className="pg-dock pg-ui">
         <div className="pg-dock-scroll">
-          {ANIMS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={`pg-dock-btn ${activeState === a.id ? 'is-active' : ''}`}
-              onClick={() => stageRef.current?.triggerAnim(a.id)}
-            >
-              <Play size={10} />
+          {ACTION_BTNS.map((a) => (
+            <button key={a.state} type="button" className="pg-dock-btn" onClick={() => stageRef.current?.triggerAnim(a.state)}>
               {a.label}
             </button>
           ))}

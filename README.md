@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.5.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_2.0.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -133,6 +133,16 @@ npx tauri build
 │   └── setup-uiaccess.ps1             # Opt-in local signing & Program Files installer
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
+
+## v2.0.0 Highlights
+- **Pure Full-3D Architecture (2D Removed):** Removed obsolete 2D renderer code (`SpriteCompanionStage`, `proceduralSprite2D`, `compactOverlay`) — **all 12 species now run exclusively in silky, jitter-free Three.js 3D!**
+- **Cozy Plush Settings Redesign + Real 3D Animal Icons:** Rebuilt Settings into 4 warm, rounded tabs (**Pets**, **Play**, **Audio**, **System**) with a **live 3D thumbnail card picker** (generated offscreen at startup with 0 KB extra PNG bloat!) and removed all dead/unused toggles.
+- **Full 3D Parity for Toys, Food Bowl & 3D Companions:** Single-pass WebGL scissor renderer now supports **0–2 real 3D mini companions** (`Mini Clones` or `Mixed`), **all 5 toys** (`Yarn` Verlet string, `Mouse` flee AI, `Feather`, `Fish`, `Random`), and **Keep-Awake Food Bowl** right inside 3D!
+- **Fixed Slap Backward Slide & UIAccess Crash:** Removed `pawReach * 1.4` slide-back during clicks, and restored `Microsoft.Windows.Common-Controls v6.0.0.0` dependency inside `app-uiaccess.manifest` to permanently eliminate the **`TaskDialogIndirect`** entry-point error!
+- **Verified Overhead-to-Floor Slap & Smooth 360° Drag:** Flared paw-only slap (`rz = ±0.58 rad`, `rx = -2.18 → -0.42 rad`) audited frame-by-frame at `20ms/frame`, plus silky 360° velocity-based drag.
+
+## v1.5.2 Highlights
+- **Verified Overhead-to-Floor Paw Slap (`catProceduralAnimator.ts`, `proceduralSprite2D.ts`):** Audited frame-by-frame at `20ms/frame` virtual clock (`0ms → 340ms`) across both **3D Cat** and **3D Fox**. Switched active slap paw(s) to direct keyframe evaluation (zero damping lag), flared wind-up outward (`rz = ±0.58 rad`, `rx = -2.18 rad`) so the raised paw clears the cheek cleanly, then snaps fast **straight down to the floor (`-0.42 rad`)** with impact sparks while head & body stay completely still.
 
 ## v1.5.1 Highlights
 - **One-Click UIAccess Button in Settings (`src-tauri/src/uiaccess.rs`):** Added **`Enable UIAccess (UAC)`**, **`Update UIAccess (UAC)`**, and **`Uninstall`** buttons right inside **Cursor & System** settings with live status (`Not installed` / `Installed` / `Active (UIAccess)` / `Windows SDK missing`). Embeds `setup-uiaccess.ps1` and `app-uiaccess.manifest` directly inside the binary and triggers standard Windows UAC (`ShellExecuteW` `"runas"`) — zero manual PowerShell needed!

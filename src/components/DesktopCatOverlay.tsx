@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatAnimState } from '../scene/catCursorRig';
@@ -11,26 +11,15 @@ import {
   type WinCursorSnapshot,
 } from '../types';
 import { catSfx } from '../utils/catSfx';
-import type { CatCursorStageHandle } from './CatCursorStage';
-import { SpriteCompanionStage } from './SpriteCompanionStage';
-
-// Lazy-load Three.js 3D cat stage so default 2D Animals mode never even parses/allocates WebGL!
-const LazyCatCursorStage3D = React.lazy(() =>
-  import('./CatCursorStage').then((m) => ({ default: m.CatCursorStage }))
-);
+import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
 
 /**
- * Thin Tauri Win32 adapter feeding global WH_MOUSE_LL / WH_KEYBOARD_LL / fullscreen /
- * keep-awake events into either the zero-WebGL 2D Procedural Engine (default, 12 species)
- * or the optional 3D Fluffy/Classic Cat stage.
+ * Full-3D Desktop Overlay adapter feeding global WH_MOUSE_LL / WH_KEYBOARD_LL /
+ * fullscreen / keep-awake / audio-peak events into CatCursorStage.
  */
 export const DesktopCatOverlay: React.FC = () => {
   const stageRef = useRef<CatCursorStageHandle>(null);
   const [settings, setSettings] = useState<CatSettings>(DEFAULT_SETTINGS);
-  const lastRectRef = useRef<OverlayRect>({ x: 0, y: 0, width: 0, height: 0 });
-  const compactRef = useRef<boolean>(DEFAULT_SETTINGS.compactOverlay);
-  const modeRef = useRef(settings.rendererMode);
-  modeRef.current = settings.rendererMode;
 
   useEffect(() => {
     let disposed = false;
@@ -50,9 +39,7 @@ export const DesktopCatOverlay: React.FC = () => {
         .then((b) => {
           if (disposed || !b || b.width <= 0 || b.height <= 0) return;
           stageRef.current?.setDisplayBounds?.(b.width, b.height);
-          if (!compactRef.current) {
-            invoke('set_overlay_rect', { x: 0, y: 0, width: b.width, height: b.height }).catch(() => {});
-          }
+          invoke('set_overlay_rect', { x: 0, y: 0, width: b.width, height: b.height }).catch(() => {});
         })
         .catch(() => {
           if (!disposed) stageRef.current?.clampBounds();
@@ -61,13 +48,8 @@ export const DesktopCatOverlay: React.FC = () => {
 
     const applyNext = (next: CatSettings) => {
       if (disposed) return;
-      compactRef.current = next.compactOverlay && next.rendererMode === 'sprite2d';
       setSettings(next);
       stageRef.current?.applySettings(next);
-      // When switching to full-monitor 3D mode or turning compact off, restore exact overlay bounds!
-      if (!compactRef.current) {
-        syncDisplayBounds();
-      }
     };
 
     invoke<CatSettings>('get_settings')
@@ -121,40 +103,10 @@ export const DesktopCatOverlay: React.FC = () => {
     };
   }, []);
 
-  const handleBoundsChange = (rect: OverlayRect) => {
-    if (!compactRef.current) return;
-    const prev = lastRectRef.current;
-    if (
-      Math.abs(rect.x - prev.x) < 2 &&
-      Math.abs(rect.y - prev.y) < 2 &&
-      Math.abs(rect.width - prev.width) < 4 &&
-      Math.abs(rect.height - prev.height) < 4
-    ) {
-      return;
-    }
-    lastRectRef.current = rect;
-    invoke('set_overlay_rect', {
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-    }).catch(() => {});
-  };
-
-  if (settings.rendererMode === '3d') {
-    return (
-      <Suspense fallback={null}>
-        <LazyCatCursorStage3D ref={stageRef} initialSettings={settings} />
-      </Suspense>
-    );
-  }
-
   return (
-    <SpriteCompanionStage
+    <CatCursorStage
       ref={stageRef}
       initialSettings={settings}
-      compactMode={settings.compactOverlay}
-      onBoundsChange={handleBoundsChange}
       onBowlPlaced={() => invoke('set_bowl_placing', { active: false }).catch(() => {})}
       onBowlCanceled={() => invoke('stop_feed_mode').catch(() => {})}
     />

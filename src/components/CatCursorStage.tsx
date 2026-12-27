@@ -1,10 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { createCatCursorRig, type CatAnimState } from '../scene/catCursorRig';
+import type { CatAnimState } from '../scene/catCursorRig';
 import { createProceduralCatAnimator, type ProceduralCatAnimator } from '../scene/catProceduralAnimator';
 import { createCatAccessories, type CatAccessoryController } from '../scene/catAccessories';
-import { buildProceduralPet3D, type ProceduralPet3DResult } from '../scene/pet3DBuilder';
 import {
   createAnimeCatMaterial,
   createBlobShadowTexture,
@@ -12,8 +11,12 @@ import {
   createStickerHullMaterial,
   shortestAngleDiff,
 } from '../scene/catMaterials';
+import { buildProceduralPet3D, type ProceduralPet3DResult } from '../scene/pet3DBuilder';
+import { createCompanionAgents, stepCompanions } from '../scene/multiPetSim';
+import { createToyState, drawToys2D, resetToyForMode, stepToyPhysics } from '../scene/toyPhysics';
 import {
   DEFAULT_SETTINGS,
+  EVT_CANCEL,
   EVT_DBLCLICK,
   EVT_LEFT_DOWN,
   EVT_LEFT_UP,
@@ -26,12 +29,14 @@ import {
   OUTLINE_THICKNESS,
   resolvePalette,
   type CatSettings,
+  type FeedState,
   type PerchTarget,
+  type SpeciesId,
 } from '../types';
 import { catSfx } from '../utils/catSfx';
 
 const BASE_SIZE = 236;
-const SOFT_DOT_COLORS = ['#d4a359', '#94a3b8', '#e5989b'];
+const SOFT_DOT_COLORS = ['#f28c38', '#94a3b8', '#f472b6'];
 
 export interface CatCursorStageHandle {
   applySettings: (next: CatSettings) => void;
@@ -41,7 +46,7 @@ export interface CatCursorStageHandle {
   setPerchTarget: (target: PerchTarget | null) => void;
   setAudioPeak: (peak: number) => void;
   resetToy?: () => void;
-  setFeedState?: (feed: import('../types').FeedState) => void;
+  setFeedState?: (feed: FeedState) => void;
   setBowlPlacing?: (active: boolean) => void;
   setDisplayBounds?: (width: number, height: number) => void;
   clampBounds: () => void;
@@ -52,30 +57,58 @@ interface CatCursorStageProps {
   initialPos?: { x: number; y: number };
   className?: string;
   onStateChange?: (state: CatAnimState) => void;
+  onBowlPlaced?: (x: number, y: number) => void;
+  onBowlCanceled?: () => void;
+}
+
+interface CompanionRigSlot {
+  species: SpeciesId | null;
+  pet: ProceduralPet3DResult | null;
+  animator: ProceduralCatAnimator | null;
+  rootGroup: THREE.Group;
+  shadowMesh: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
 }
 
 /**
- * Pure Three.js + DOM CatCursor renderer with ZERO Tauri/OS dependencies.
- * Shared verbatim between the Windows desktop overlay and the public web playground!
+ * Full-3D Unified Companion Stage (ZERO 2D fallback, ZERO SetWindowPos jitter!):
+ * - Single WebGLRenderer using scissor/viewport passes renders 1 main 3D pet +
+ *   up to 2 real 3D mini companions with identical studio framing & zero WebGL context bloat.
+ * - Full Canvas2D physics layer renders Yarn (Verlet), Wind-up Mouse, Feather Wand,
+ *   Plush Fish, Surprise toy, and Keep-Awake Food Bowl directly inside the stage.
  */
 export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStageProps>(
-  ({ initialSettings = DEFAULT_SETTINGS, initialPos, className = 'overlay-root', onStateChange }, ref) => {
-    const wrapRef = useRef<HTMLDivElement>(null);
-    const canvasRef = useRef<HTMLCanvasElement>(null);
+  (
+    {
+      initialSettings = DEFAULT_SETTINGS,
+      initialPos,
+      className = 'overlay-root',
+      onStateChange,
+      onBowlPlaced,
+      onBowlCanceled,
+    },
+    ref
+  ) => {
+    const glCanvasRef = useRef<HTMLCanvasElement>(null);
+    const toyCanvasRef = useRef<HTMLCanvasElement>(null);
     const dotRef = useRef<HTMLDivElement>(null);
     const fxLayerRef = useRef<HTMLDivElement>(null);
     const sparkleLayerRef = useRef<HTMLDivElement>(null);
+    const badgesRef = useRef<HTMLDivElement>(null);
     const zzzRef = useRef<HTMLDivElement>(null);
     const spinnerRef = useRef<HTMLDivElement>(null);
     const dizzyRef = useRef<HTMLDivElement>(null);
     const wiggleRef = useRef<HTMLDivElement>(null);
     const noteRef = useRef<HTMLDivElement>(null);
-    const toyRef = useRef<HTMLDivElement>(null);
     const toastRef = useRef<HTMLDivElement>(null);
 
     const handleApiRef = useRef<CatCursorStageHandle | null>(null);
     const onStateChangeRef = useRef(onStateChange);
+    const onBowlPlacedRef = useRef(onBowlPlaced);
+    const onBowlCanceledRef = useRef(onBowlCanceled);
     onStateChangeRef.current = onStateChange;
+    onBowlPlacedRef.current = onBowlPlaced;
+    onBowlCanceledRef.current = onBowlCanceled;
 
     useImperativeHandle(ref, () => ({
       applySettings: (next) => handleApiRef.current?.applySettings(next),
@@ -85,45 +118,72 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       setPerchTarget: (target) => handleApiRef.current?.setPerchTarget(target),
       setAudioPeak: (peak) => handleApiRef.current?.setAudioPeak(peak),
       resetToy: () => handleApiRef.current?.resetToy?.(),
+      setFeedState: (feed) => handleApiRef.current?.setFeedState?.(feed),
+      setBowlPlacing: (active) => handleApiRef.current?.setBowlPlacing?.(active),
       setDisplayBounds: (w, h) => handleApiRef.current?.setDisplayBounds?.(w, h),
       clampBounds: () => handleApiRef.current?.clampBounds(),
     }));
 
     useEffect(() => {
-      const canvas = canvasRef.current;
-      const wrap = wrapRef.current;
+      const glCanvas = glCanvasRef.current;
+      const toyCanvas = toyCanvasRef.current;
       const dot = dotRef.current;
       const fxLayer = fxLayerRef.current;
       const sparkleLayer = sparkleLayerRef.current;
+      const badgesEl = badgesRef.current;
       const zzzEl = zzzRef.current;
       const spinnerEl = spinnerRef.current;
       const dizzyEl = dizzyRef.current;
       const wiggleEl = wiggleRef.current;
       const noteEl = noteRef.current;
-      const toyEl = toyRef.current;
       const toastEl = toastRef.current;
-      if (!canvas || !wrap) return;
+      if (!glCanvas || !toyCanvas) return;
+      const toyCtx = toyCanvas.getContext('2d', { alpha: true });
 
       let settings: CatSettings = { ...initialSettings };
       catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
 
-      const dprCap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
-      const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
+      const getDpr = () => {
+        const cap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
+        return Math.min(cap, window.devicePixelRatio || 1);
+      };
+
       const renderer = new THREE.WebGLRenderer({
-        canvas,
+        canvas: glCanvas,
         alpha: true,
         antialias: settings.gpuMode !== 'eco',
         stencil: false,
         preserveDrawingBuffer: false,
         powerPreference: settings.gpuMode === 'eco' ? 'low-power' : 'high-performance',
       });
-      renderer.setPixelRatio(dpr);
-      renderer.setSize(BASE_SIZE, BASE_SIZE, false);
       renderer.setClearColor(0x000000, 0);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NoToneMapping;
+      renderer.autoClear = false;
 
-      const scene = new THREE.Scene();
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let curDpr = getDpr();
+
+      const syncCanvasDims = () => {
+        curDpr = getDpr();
+        const rw = Math.max(1, Math.round(viewW));
+        const rh = Math.max(1, Math.round(viewH));
+        renderer.setPixelRatio(curDpr);
+        renderer.setSize(rw, rh, false);
+        glCanvas.style.width = `${rw}px`;
+        glCanvas.style.height = `${rh}px`;
+        const tw = Math.max(1, Math.round(rw * curDpr));
+        const th = Math.max(1, Math.round(rh * curDpr));
+        if (toyCanvas.width !== tw || toyCanvas.height !== th) {
+          toyCanvas.width = tw;
+          toyCanvas.height = th;
+          toyCanvas.style.width = `${rw}px`;
+          toyCanvas.style.height = `${rh}px`;
+        }
+      };
+      syncCanvasDims();
+
       const elevRad = THREE.MathUtils.degToRad(22);
       const camDist = 5.4;
       const halfSpan = 1.72;
@@ -131,25 +191,40 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       camera.position.set(0, Math.sin(elevRad) * camDist + 0.58, Math.cos(elevRad) * camDist);
       camera.lookAt(0, 0.58, 0);
 
-      scene.add(new THREE.HemisphereLight('#fbf5e9', '#1b1734', 1.4));
-      const key = new THREE.DirectionalLight('#fff5e4', 1.2);
-      key.position.set(-1.5, 3.2, 2.5);
-      scene.add(key);
-
       const shadowTex = createBlobShadowTexture();
       const shadowGeo = new THREE.PlaneGeometry(1.12, 1.02);
-      const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.72 });
-      const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-      shadowMesh.rotation.x = -Math.PI / 2;
-      shadowMesh.position.set(0, 0.008, 0);
-      scene.add(shadowMesh);
 
+      const makeScene = () => {
+        const sc = new THREE.Scene();
+        sc.add(new THREE.HemisphereLight('#fbf5e9', '#1b1734', 1.4));
+        const k = new THREE.DirectionalLight('#fff5e4', 1.2);
+        k.position.set(-1.5, 3.2, 2.5);
+        sc.add(k);
+        return sc;
+      };
+
+      // Main pet scene
+      const mainScene = makeScene();
+      const mainShadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.72 });
+      const mainShadow = new THREE.Mesh(shadowGeo, mainShadowMat);
+      mainShadow.rotation.x = -Math.PI / 2;
+      mainShadow.position.set(0, 0.008, 0);
+      mainScene.add(mainShadow);
       const catRoot = new THREE.Group();
-      scene.add(catRoot);
+      mainScene.add(catRoot);
 
-      const fallbackRig = createCatCursorRig();
-      fallbackRig.group.scale.setScalar(0.92);
-      catRoot.add(fallbackRig.group);
+      // Up to 2 real 3D companion scenes (rendered inside the SAME WebGLRenderer!)
+      const companionScenes: THREE.Scene[] = [makeScene(), makeScene()];
+      const companionSlots: CompanionRigSlot[] = companionScenes.map((sc) => {
+        const sMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.65 });
+        const sMesh = new THREE.Mesh(shadowGeo, sMat);
+        sMesh.rotation.x = -Math.PI / 2;
+        sMesh.position.set(0, 0.008, 0);
+        sc.add(sMesh);
+        const grp = new THREE.Group();
+        sc.add(grp);
+        return { species: null, pet: null, animator: null, rootGroup: grp, shadowMesh: sMesh, shadowMat: sMat };
+      });
 
       let disposed = false;
       let glbLoaded = false;
@@ -171,14 +246,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       const dizzyEyeMeshes: THREE.Object3D[] = [];
       const extraDisposables: Array<{ dispose: () => void }> = [];
 
-      // Cached viewport bounds updated on resize (zero layout reads inside 60fps tick!)
-      let viewW = window.innerWidth;
-      let viewH = window.innerHeight;
-      let activeFxCount = 0;
-      const MAX_FX_NODES = 24;
-
       const startX = initialPos?.x ?? viewW * 0.5;
-      const startY = initialPos?.y ?? viewH * 0.45;
+      const startY = initialPos?.y ?? viewH * 0.48;
       let targetX = startX;
       let targetY = startY;
       let posX = startX;
@@ -190,8 +259,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let prevDirX = 1;
       let petScore = 0;
       let dizzyScore = 0;
-      let facingYaw = 0.42;
-      let targetYaw = 0.42;
+      let facingYaw = 0.45;
+      let targetYaw = 0.45;
       let curState: CatAnimState = 'idle';
       let prevState: CatAnimState = 'idle';
       let reportedState: CatAnimState = 'idle';
@@ -205,17 +274,18 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let lastImpactAt = 0;
       let isLeftHeld = false;
       let dragDist = 0;
-      let lastWrapX = -9999;
-      let lastWrapY = -9999;
       let lastRenderAt = 0;
+      let activeFxCount = 0;
+      const MAX_FX_NODES = 24;
 
-      // Desktop toy physics
-      let toyX = Math.max(80, Math.min(window.innerWidth - 80, startX + 125));
-      let toyY = Math.max(80, Math.min(window.innerHeight - 80, startY + 25));
-      let toyVx = 0;
-      let toyVy = 0;
-      let toyRot = 0;
-      let toyCooldown = 0;
+      // Full toy suite + Food Bowl (Keep Screen Awake) + Companion agents
+      const toy = createToyState(startX + 115, startY + 20);
+      if (settings.toyMode !== 'none') {
+        resetToyForMode(toy, settings.toyMode, startX, startY, viewW, viewH);
+      }
+      const companions = createCompanionAgents(startX, startY);
+      let feedTotalSecs = 0;
+      let feedEndsAt = 0;
 
       // Pomodoro timer + typing rhythm + window perch + audio peak state
       let lastPomodoroAt = performance.now();
@@ -231,20 +301,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       let perchTarget: PerchTarget | null = null;
       let audioPeak = 0;
       let smoothPeak = 0;
-      let aimPitch = -0.2;
-      let aimReach = 0.95;
-
-      const updateAimToward = (cx: number, cy: number, snapYaw = false) => {
-        const adx = cx - posX;
-        const ady = cy - posY;
-        const dist = Math.hypot(adx, ady);
-        const norm = 84 * Math.max(0.75, settings.scale);
-        aimPitch = Math.max(-1, Math.min(1, (posY - cy) / norm));
-        aimReach = Math.max(0.45, Math.min(1.25, dist / norm));
-        if (snapYaw && dist > 6) {
-          targetYaw = Math.atan2(adx, ady);
-        }
-      };
+      let rapidClicks: number[] = [];
 
       const showBreakToast = () => {
         if (!toastEl) return;
@@ -277,13 +334,36 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           const visible = settings.outlineStyle !== 'none';
           for (const h of hullMeshes) h.visible = visible;
         }
+        const rigidThick = settings.outlineStyle === 'normal' ? 0.036 : settings.outlineStyle === 'thin' ? 0.018 : 0.0;
+        const rigidVis = settings.outlineStyle !== 'none';
         if (activePet3D) {
-          const rigidThick = settings.outlineStyle === 'normal' ? 0.036 : settings.outlineStyle === 'thin' ? 0.018 : 0.0;
           activePet3D.hullMat.uniforms.uThickness.value = rigidThick;
-          const visible = settings.outlineStyle !== 'none';
-          for (const h of activePet3D.hullMeshes) h.visible = visible;
+          for (const h of activePet3D.hullMeshes) h.visible = rigidVis;
+        }
+        for (const slot of companionSlots) {
+          if (slot.pet) {
+            slot.pet.hullMat.uniforms.uThickness.value = rigidThick;
+            for (const h of slot.pet.hullMeshes) h.visible = rigidVis;
+          }
         }
         accessoryCtrl?.setAccessory(settings.accessory);
+      };
+
+      const syncCompanionRig = (idx: number, sp: SpeciesId | null) => {
+        const slot = companionSlots[idx];
+        if (!slot || slot.species === sp) return;
+        if (slot.pet) {
+          slot.rootGroup.remove(slot.pet.root);
+          slot.pet.dispose();
+          slot.pet = null;
+          slot.animator = null;
+        }
+        slot.species = sp;
+        if (!sp) return;
+        const built = buildProceduralPet3D(sp, settings.outlineStyle);
+        slot.pet = built;
+        slot.rootGroup.add(built.root);
+        slot.animator = createProceduralCatAnimator(built.root);
       };
 
       let currentModelKey: string | null = null;
@@ -298,7 +378,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           accessoryCtrl = null;
         }
         if (boneViz) {
-          scene.remove(boneViz.group);
+          mainScene.remove(boneViz.group);
           boneViz.dispose();
           boneViz = null;
         }
@@ -323,11 +403,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         glbLoaded = false;
       };
 
-      const mountProceduralSpecies3D = (speciesId: CatSettings['species']) => {
+      const mountProceduralSpecies3D = (speciesId: SpeciesId) => {
         const key = `proc:${speciesId}`;
         if (currentModelKey === key) return;
         currentModelKey = key;
-        ++modelLoadSeq; // cancel any in-flight GLB load!
+        ++modelLoadSeq;
 
         clearActiveModel();
         const built = buildProceduralPet3D(speciesId, settings.outlineStyle);
@@ -339,15 +419,13 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         sleepEyeMeshes.push(...built.sleepEyeMeshes);
         dizzyEyeMeshes.push(...built.dizzyEyeMeshes);
 
-        catRoot.remove(fallbackRig.group);
         catRoot.add(built.root);
-
         accessoryCtrl = createCatAccessories(built.headBone, built.spineBone);
         accessoryCtrl.setAccessory(settings.accessory);
 
         boneViz = createColoredSkeletonLines(built.root);
         boneViz.group.visible = settings.showBones;
-        scene.add(boneViz.group);
+        mainScene.add(boneViz.group);
 
         proceduralAnimator = createProceduralCatAnimator(built.root);
         glbLoaded = true;
@@ -372,13 +450,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               });
               return;
             }
-
-            // Dispose previous model cleanly (zero GPU/RAM leak on live toggle!)
             clearActiveModel();
 
             const root = gltf.scene;
             const p = resolvePalette(settings);
-
             if (!animeMatRef) {
               animeMatRef = createAnimeCatMaterial(settings);
               hullMatRef = createStickerHullMaterial(OUTLINE_THICKNESS[settings.outlineStyle] ?? 0.044);
@@ -396,12 +471,6 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             const dizzyBarGeo = new THREE.BoxGeometry(0.072, 0.014, 0.018);
             extraDisposables.push(sparkMat, pupilGeo, sparkGeo, sparkSmallGeo, noseGeo, arcGeo, dizzyBarGeo);
 
-            const animeMat = animeMatRef;
-            const hullMat = hullMatRef!;
-            const eyeRingMat = eyeRingMatRef!;
-            const pupilMat = pupilMatRef!;
-            const noseMat = noseMatRef!;
-
             const skinnedMeshesToHull: THREE.SkinnedMesh[] = [];
             const eyeBones: THREE.Bone[] = [];
             let headBone: THREE.Bone | null = null;
@@ -411,10 +480,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
                 obj.frustumCulled = false;
                 const nm = obj.name.toLowerCase();
                 if (nm.includes('eyering') || nm.includes('eye')) {
-                  obj.material = eyeRingMat;
+                  obj.material = eyeRingMatRef!;
                   obj.renderOrder = 2;
                 } else {
-                  obj.material = animeMat;
+                  obj.material = animeMatRef!;
                   obj.renderOrder = 1;
                   if (obj instanceof THREE.SkinnedMesh) skinnedMeshesToHull.push(obj);
                 }
@@ -429,7 +498,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             root.updateMatrixWorld(true);
             for (const eb of eyeBones) {
               eb.scale.multiplyScalar(1.16);
-              const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+              const pupil = new THREE.Mesh(pupilGeo, pupilMatRef!);
               pupil.scale.set(0.98, 0.74, 1.1);
               pupil.position.set(0, 0.012, 0);
               pupil.renderOrder = 3;
@@ -447,7 +516,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               eb.add(sp2);
               normalEyeMeshes.push(pupil, sp, sp2);
 
-              const happyArc = new THREE.Mesh(arcGeo, pupilMat);
+              const happyArc = new THREE.Mesh(arcGeo, pupilMatRef!);
               happyArc.position.set(0, 0.056, -0.01);
               happyArc.rotation.set(Math.PI / 2, 0, 0);
               happyArc.visible = false;
@@ -455,7 +524,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               eb.add(happyArc);
               happyEyeMeshes.push(happyArc);
 
-              const sleepArc = new THREE.Mesh(arcGeo, pupilMat);
+              const sleepArc = new THREE.Mesh(arcGeo, pupilMatRef!);
               sleepArc.position.set(0, 0.056, 0.012);
               sleepArc.rotation.set(Math.PI / 2, Math.PI, 0);
               sleepArc.visible = false;
@@ -465,10 +534,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
               const dizzyGrp = new THREE.Group();
               dizzyGrp.position.set(0, 0.058, 0);
-              const barA = new THREE.Mesh(dizzyBarGeo, pupilMat);
+              const barA = new THREE.Mesh(dizzyBarGeo, pupilMatRef!);
               barA.rotation.y = Math.PI / 4;
               barA.renderOrder = 4;
-              const barB = new THREE.Mesh(dizzyBarGeo, pupilMat);
+              const barB = new THREE.Mesh(dizzyBarGeo, pupilMatRef!);
               barB.rotation.y = -Math.PI / 4;
               barB.renderOrder = 4;
               dizzyGrp.add(barA, barB);
@@ -479,7 +548,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
             if (headBone) {
               const noseLocal = (headBone as THREE.Bone).worldToLocal(new THREE.Vector3(0, 0.518, 0.456));
-              const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+              const noseMesh = new THREE.Mesh(noseGeo, noseMatRef!);
               noseMesh.position.copy(noseLocal);
               noseMesh.scale.set(1.22, 0.78, 0.62);
               noseMesh.renderOrder = 3;
@@ -487,7 +556,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             }
 
             for (const sm of skinnedMeshesToHull) {
-              const hull = new THREE.SkinnedMesh(sm.geometry, hullMat);
+              const hull = new THREE.SkinnedMesh(sm.geometry, hullMatRef!);
               hull.bind(sm.skeleton, sm.bindMatrix);
               hull.frustumCulled = false;
               hull.renderOrder = -1;
@@ -498,14 +567,12 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
             accessoryCtrl = createCatAccessories(headBone, spineBone);
             accessoryCtrl.setAccessory(settings.accessory);
-
             glbGroup = root;
-            catRoot.remove(fallbackRig.group);
             catRoot.add(root);
 
             boneViz = createColoredSkeletonLines(root);
             boneViz.group.visible = settings.showBones;
-            scene.add(boneViz.group);
+            mainScene.add(boneViz.group);
 
             proceduralAnimator = createProceduralCatAnimator(root);
             glbLoaded = true;
@@ -518,22 +585,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       const applyVisualSettings = () => {
         catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
-        const targetDprCap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
-        renderer.setPixelRatio(Math.min(targetDprCap, window.devicePixelRatio || 1));
-        const px = Math.round(BASE_SIZE * settings.scale);
-        wrap.style.width = `${px}px`;
-        wrap.style.height = `${px}px`;
-        canvas.style.width = `${px}px`;
-        canvas.style.height = `${px}px`;
+        syncCanvasDims();
         const show = settings.enabled && !fullscreenHidden;
-        wrap.style.opacity = show ? `${settings.opacity}` : '0';
+        glCanvas.style.opacity = show ? `${settings.opacity}` : '0';
+        toyCanvas.style.opacity = show ? '1' : '0';
         if (dot) dot.style.opacity = show && (settings.showHotspot || settings.hideOsCursor) ? '1' : '0';
-        if (toyEl) {
-          const toyOn = show && settings.toyMode !== 'none';
-          toyEl.classList.toggle('is-visible', toyOn);
-          toyEl.classList.toggle('is-yarn', settings.toyMode === 'yarn');
-          toyEl.classList.toggle('is-mouse', settings.toyMode === 'mouse');
-        }
         if (settings.species === 'cat') {
           loadCatModel(modelVariantFor(settings.furStyle));
         } else {
@@ -559,98 +615,74 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         const fx = activeFxStyle();
         if (!fxLayer || fx === 'off' || activeFxCount >= MAX_FX_NODES) return;
         const now = performance.now();
-        if (now - lastImpactAt < 110) return;
+        if (now - lastImpactAt < 130) return;
         lastImpactAt = now;
-        const sc = settings.scale;
 
-        const addFx = (parent: HTMLElement, el: HTMLElement, ttlMs: number) => {
-          if (activeFxCount >= MAX_FX_NODES) return;
+        const addFx = (parent: HTMLElement, el: HTMLElement, ms: number) => {
           activeFxCount++;
           parent.appendChild(el);
           window.setTimeout(() => {
             el.remove();
             activeFxCount = Math.max(0, activeFxCount - 1);
-          }, ttlMs);
+          }, ms);
         };
 
         if (kind === 'left' || kind === 'right' || kind === 'both') {
-          const forward = Math.atan2(Math.cos(facingYaw), Math.sin(facingYaw));
-          const count = kind === 'both' ? 4 : 3;
-          const spread = kind === 'both' ? 1.85 : 1.15;
-          const rStart = 12 * Math.max(0.75, sc);
-          const rEnd = (kind === 'both' ? 27 : 22) * Math.max(0.75, sc);
-          for (let i = 0; i < count; i++) {
-            const el = document.createElement('span');
+          const tickCount = kind === 'both' ? 5 : 3;
+          const baseAngles =
+            kind === 'both'
+              ? [-140, -100, -60, 140, 40]
+              : kind === 'left'
+                ? [-150, -120, -85]
+                : [-95, -60, -30];
+          for (let i = 0; i < tickCount; i++) {
+            const ang = (baseAngles[i] * Math.PI) / 180;
+            const r = kind === 'both' ? 14 : 11;
+            const el = document.createElement('div');
             el.className = 'cat-impact-tick';
-            const t = i / (count - 1) - 0.5;
-            const angle = forward + t * spread;
-            const sx = cx + Math.cos(angle) * rStart;
-            const sy = cy + Math.sin(angle) * rStart * 0.78;
-            const dx = Math.cos(angle) * (rEnd - rStart);
-            const dy = Math.sin(angle) * (rEnd - rStart) * 0.78;
-            el.style.left = `${sx.toFixed(1)}px`;
-            el.style.top = `${sy.toFixed(1)}px`;
-            el.style.setProperty('--ang', `${angle.toFixed(2)}rad`);
-            el.style.setProperty('--dx', `${dx.toFixed(1)}px`);
-            el.style.setProperty('--dy', `${dy.toFixed(1)}px`);
-            addFx(fxLayer, el, 240);
+            el.style.left = `${(cx + Math.cos(ang) * r).toFixed(1)}px`;
+            el.style.top = `${(cy + Math.sin(ang) * r).toFixed(1)}px`;
+            el.style.setProperty('--tick-ang', `${baseAngles[i]}deg`);
+            el.style.setProperty('--tick-dist', `${kind === 'both' ? 9 : 7}px`);
+            addFx(fxLayer, el, 210);
           }
-
-          if (fx === 'soft' && sparkleLayer) {
-            const dots = kind === 'both' ? 3 : 2;
-            for (let i = 0; i < dots; i++) {
-              const el = document.createElement('span');
-              el.className = 'cat-soft-dot';
-              const ang = forward + (Math.random() - 0.5) * 2.0;
-              const r0 = 14 * Math.max(0.75, sc);
-              const dist = (14 + Math.random() * 12) * Math.max(0.75, sc);
-              el.style.left = `${(cx + Math.cos(ang) * r0).toFixed(1)}px`;
-              el.style.top = `${(cy + Math.sin(ang) * r0 * 0.78).toFixed(1)}px`;
-              el.style.background = SOFT_DOT_COLORS[i % SOFT_DOT_COLORS.length];
-              el.style.setProperty('--dx', `${(Math.cos(ang) * dist).toFixed(1)}px`);
-              el.style.setProperty('--dy', `${(Math.sin(ang) * dist * 0.7 - 4).toFixed(1)}px`);
-              addFx(sparkleLayer, el, 340);
+          if (fx === 'soft' && sparkleLayer && activeFxCount < MAX_FX_NODES) {
+            for (let i = 0; i < 2; i++) {
+              const sp = document.createElement('div');
+              sp.className = 'cat-soft-dot';
+              const a = Math.random() * Math.PI * 2;
+              sp.style.left = `${cx.toFixed(1)}px`;
+              sp.style.top = `${cy.toFixed(1)}px`;
+              sp.style.background = SOFT_DOT_COLORS[i % SOFT_DOT_COLORS.length];
+              sp.style.setProperty('--dx', `${(Math.cos(a) * (12 + Math.random() * 10)).toFixed(1)}px`);
+              sp.style.setProperty('--dy', `${(Math.sin(a) * (12 + Math.random() * 10)).toFixed(1)}px`);
+              addFx(sparkleLayer, sp, 320);
             }
           }
         } else if (kind === 'scratch') {
-          const dirX = Math.sin(facingYaw);
-          const bx = posX + dirX * 22 * sc;
-          const by = posY + 8 * sc;
-          for (let i = 0; i < 3; i++) {
-            const el = document.createElement('span');
-            el.className = 'cat-claw-line';
-            el.style.left = `${(bx + (i - 1) * 7 * Math.max(0.75, sc)).toFixed(1)}px`;
-            el.style.top = `${by.toFixed(1)}px`;
-            el.style.animationDelay = `${i * 22}ms`;
-            el.innerHTML = '<svg viewBox="0 0 10 26" width="9" height="24"><path d="M7 2 Q2 13 6.5 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
-            addFx(fxLayer, el, 260);
-          }
-        } else {
-          const dirX = Math.sin(facingYaw);
-          const el = document.createElement('span');
+          const el = document.createElement('div');
+          el.className = 'cat-scratch-arc';
+          el.style.left = `${(cx - 12).toFixed(1)}px`;
+          el.style.top = `${(cy - 10).toFixed(1)}px`;
+          el.innerHTML = '<svg viewBox="0 0 28 24" width="22" height="19"><path d="M5 17 Q14 5 23 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 21 Q17 10 25 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/></svg>';
+          addFx(fxLayer, el, 240);
+        } else if (kind === 'whip') {
+          const el = document.createElement('div');
           el.className = 'cat-whip-line';
-          el.style.left = `${(posX - dirX * 22 * sc).toFixed(1)}px`;
-          el.style.top = `${(posY + 2 * sc).toFixed(1)}px`;
-          el.style.setProperty('--dir', dirX >= 0 ? '1' : '-1');
+          el.style.left = `${(cx - 12).toFixed(1)}px`;
+          el.style.top = `${(cy - 16).toFixed(1)}px`;
           el.innerHTML = '<svg viewBox="0 0 28 34" width="24" height="30"><path d="M5 30 Q24 18 11 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
           addFx(fxLayer, el, 270);
         }
-      };
-
-      const resetToy = () => {
-        toyX = Math.max(80, Math.min(window.innerWidth - 80, posX + 115));
-        toyY = Math.max(80, Math.min(window.innerHeight - 80, posY + 15));
-        toyVx = 120;
-        toyVy = -60;
       };
 
       const triggerPreview = (st: CatAnimState) => {
         if (!settings.enabled) return;
         lastMoveAt = performance.now();
         wasSleeping = st === 'sleep';
-        if (st === 'left_paw') { catSfx.pawSlap(false); triggerAction('left_paw', 280); }
-        else if (st === 'right_paw') { catSfx.pawSlap(true); triggerAction('right_paw', 280); }
-        else if (st === 'both_paws') { catSfx.bothSlap(); triggerAction('both_paws', 340); }
+        if (st === 'left_paw') { catSfx.pawSlap(false); triggerAction('left_paw', 340); }
+        else if (st === 'right_paw') { catSfx.pawSlap(true); triggerAction('right_paw', 340); }
+        else if (st === 'both_paws') { catSfx.bothSlap(); triggerAction('both_paws', 360); }
         else if (st === 'drag_grab') { triggerAction('drag_grab', 1800); }
         else if (st === 'loading') { targetYaw = 0.25; triggerAction('loading', 2600); }
         else if (st === 'meow') { targetYaw = 0.15; catSfx.meow(); triggerAction('meow', 1100); }
@@ -681,6 +713,25 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       const handleInput = (x: number, y: number, events: number) => {
         if (!settings.enabled) return;
+        const now = performance.now();
+        if (events & EVT_CANCEL) {
+          if (toy.bowlPlacing) {
+            toy.bowlPlacing = false;
+            onBowlCanceledRef.current?.();
+          }
+          return;
+        }
+        if (toy.bowlPlacing && (events & EVT_LEFT_DOWN)) {
+          toy.bowlPlacing = false;
+          toy.bowlActive = true;
+          toy.bowlX = x;
+          toy.bowlY = y;
+          lastMoveAt = now;
+          catSfx.meow();
+          onBowlPlacedRef.current?.(x, y);
+          return;
+        }
+
         const dx = x - targetX;
         const dy = y - targetY;
         targetX = x;
@@ -690,10 +741,23 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           dot.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
         }
 
-        const now = performance.now();
         const moveDist = Math.hypot(dx, dy);
         if (moveDist > 1.5) {
           lastMoveAt = now;
+          if (
+            overrideState &&
+            (overrideState === 'sleep' ||
+              overrideState === 'loaf' ||
+              overrideState === 'lie_down' ||
+              overrideState === 'sit' ||
+              overrideState === 'groom' ||
+              overrideState === 'knead' ||
+              overrideState === 'scratch_ear' ||
+              overrideState === 'eat') &&
+            moveDist > 10
+          ) {
+            overrideState = null;
+          }
           if (wasSleeping) {
             wasSleeping = false;
             triggerAction('wake_up', 720);
@@ -704,9 +768,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             const dirX = Math.sign(dx);
             if (dirX !== prevDirX) {
               petScore += Math.min(2.0, Math.abs(dx) / 14);
-              if (Math.abs(dx) > 46) {
-                dizzyScore += Math.min(3.5, Math.abs(dx) / 28);
-              }
+              if (Math.abs(dx) > 46) dizzyScore += Math.min(3.5, Math.abs(dx) / 28);
               prevDirX = dirX;
             }
           }
@@ -738,9 +800,16 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
           isLeftHeld = true;
           dragDist = 0;
-          updateAimToward(x, y);
-          catSfx.pawSlap(false);
-          triggerAction('left_paw', 280);
+          rapidClicks.push(now);
+          rapidClicks = rapidClicks.filter((t) => now - t < 1600);
+          if (rapidClicks.length >= 5) {
+            rapidClicks = [];
+            catSfx.meow();
+            triggerAction('meow', 950);
+          } else {
+            catSfx.pawSlap(false);
+            triggerAction('left_paw', 340);
+          }
         }
         if (events & EVT_LEFT_UP) {
           isLeftHeld = false;
@@ -749,16 +818,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (events & EVT_RIGHT_DOWN) {
           lastMoveAt = now;
           wasSleeping = false;
-          updateAimToward(x, y);
           catSfx.pawSlap(true);
-          triggerAction('right_paw', 280);
+          triggerAction('right_paw', 340);
         }
         if (events & (EVT_MIDDLE_DOWN | EVT_DBLCLICK)) {
           lastMoveAt = now;
           wasSleeping = false;
-          updateAimToward(x, y);
           catSfx.bothSlap();
-          triggerAction('both_paws', 340);
+          triggerAction('both_paws', 360);
         }
         if ((events & EVT_WHEEL_DOWN) && now - lastScrollTime > 360) {
           lastMoveAt = now;
@@ -792,13 +859,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           if (now - lastTypeEventAt > 1200) typingCount = 0;
           lastTypeEventAt = now;
           typingCount += 1;
-          // Cute rhythmic blink while typing (never freezes eyes shut)
           if (now - lastTypingBlinkAt > 260) {
             typingBlinkPulse = 1.0;
             lastTypingBlinkAt = now;
-            if (typingCount >= 6 && typingCount % 5 === 0) {
-              typingHappyUntil = now + 220;
-            }
+            if (typingCount >= 6 && typingCount % 5 === 0) typingHappyUntil = now + 240;
           }
           if (wasSleeping) {
             wasSleeping = false;
@@ -808,16 +872,20 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         }
       };
 
+      const clampPetPos = () => {
+        const sizePx = Math.round(BASE_SIZE * settings.scale);
+        posX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
+        posY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
+      };
+
       handleApiRef.current = {
         applySettings(next) {
           const prevPomo = settings.pomodoroEnabled;
           const prevToy = settings.toyMode;
           settings = { ...next };
-          if (settings.pomodoroEnabled && !prevPomo) {
-            lastPomodoroAt = performance.now();
-          }
-          if (settings.toyMode !== 'none' && prevToy === 'none') {
-            resetToy();
+          if (settings.pomodoroEnabled && !prevPomo) lastPomodoroAt = performance.now();
+          if (settings.toyMode !== prevToy) {
+            resetToyForMode(toy, settings.toyMode, posX, posY, viewW, viewH);
           }
           applyVisualSettings();
         },
@@ -831,208 +899,272 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           perchTarget = target;
         },
         setAudioPeak(peak) {
-          audioPeak = Math.max(0, Math.min(1, peak));
+          audioPeak = Number.isFinite(peak) ? Math.max(0, Math.min(1, peak)) : 0;
+        },
+        setFeedState(feed) {
+          toy.bowlActive = feed.active;
+          if (!feed.active) toy.bowlPlacing = false;
+          feedTotalSecs = feed.durationMins * 60;
+          feedEndsAt = feed.endsAtMs;
+          if (!feed.active) toy.bowlFill = 1.0;
+        },
+        setBowlPlacing(active) {
+          toy.bowlPlacing = active;
+          if (active) {
+            toy.bowlX = targetX;
+            toy.bowlY = targetY;
+          }
+        },
+        resetToy() {
+          resetToyForMode(toy, settings.toyMode, posX, posY, viewW, viewH);
         },
         setDisplayBounds(w, h) {
           if (w > 120 && h > 120) {
             viewW = w;
             viewH = h;
+            syncCanvasDims();
           }
-          const sizePx = Math.round(BASE_SIZE * settings.scale);
-          posX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
-          posY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
+          clampPetPos();
         },
-        resetToy,
         clampBounds() {
           viewW = window.innerWidth;
           viewH = window.innerHeight;
-          toyX = Math.max(40, Math.min(viewW - 40, toyX));
-          toyY = Math.max(40, Math.min(viewH - 40, toyY));
+          syncCanvasDims();
+          clampPetPos();
         },
       };
-
-      if (dot) {
-        dot.style.transform = `translate3d(${startX.toFixed(1)}px, ${startY.toFixed(1)}px, 0)`;
-      }
-
-      const timer = new THREE.Timer();
-      timer.connect(document);
-      let raf = 0;
 
       const onViewResize = () => {
         viewW = window.innerWidth;
         viewH = window.innerHeight;
+        syncCanvasDims();
       };
-      window.addEventListener('resize', onViewResize, { passive: true });
+      window.addEventListener('resize', onViewResize);
+
+      let raf = 0;
+      const timer = new THREE.Timer();
+
+      const applyEyeMood = (
+        mood: string,
+        nList: THREE.Object3D[],
+        hList: THREE.Object3D[],
+        sList: THREE.Object3D[],
+        dList: THREE.Object3D[]
+      ) => {
+        const showN = mood === 'normal' || mood === 'loading';
+        const showH = mood === 'happy';
+        const showS = mood === 'sleep';
+        const showD = mood === 'dizzy';
+        for (const m of nList) m.visible = showN;
+        for (const m of hList) m.visible = showH;
+        for (const m of sList) m.visible = showS;
+        for (const m of dList) m.visible = showD;
+      };
+
+      const renderInBox = (scene: THREE.Scene, cx: number, cy: number, sizePx: number) => {
+        const left = Math.round(cx - sizePx / 2);
+        // WebGL viewport origin is BOTTOM-LEFT!
+        const bottom = Math.round(viewH - (cy + sizePx / 2));
+        const s = Math.round(sizePx);
+        renderer.setViewport(left, bottom, s, s);
+        renderer.setScissor(left, bottom, s, s);
+        renderer.render(scene, camera);
+      };
 
       const tick = () => {
+        if (disposed) return;
         timer.update();
         const dt = Math.min(0.05, Math.max(0.001, timer.getDelta()));
         const elapsed = timer.getElapsed();
         const now = performance.now();
 
         if (!settings.enabled || fullscreenHidden) {
+          renderer.setScissorTest(false);
+          renderer.clear();
+          if (toyCtx) toyCtx.clearRect(0, 0, toyCanvas.width, toyCanvas.height);
           raf = requestAnimationFrame(tick);
           return;
         }
 
-        if (settings.enabled && !fullscreenHidden) {
-          const sc = settings.scale;
-          const sizePx = BASE_SIZE * sc;
-          petScore = Math.max(0, petScore - dt * 3.8);
-          dizzyScore = Math.max(0, dizzyScore - dt * 7.5);
-          toyCooldown = Math.max(0, toyCooldown - dt);
+        const sc = settings.scale;
+        const sizePx = Math.round(BASE_SIZE * sc);
+        petScore = Math.max(0, petScore - dt * 3.8);
+        dizzyScore = Math.max(0, dizzyScore - dt * 7.5);
 
-          if (settings.pomodoroEnabled && now - lastPomodoroAt >= settings.pomodoroMins * 60_000) {
-            lastPomodoroAt = now;
-            catSfx.pomodoroChime();
-            window.setTimeout(() => { if (!disposed) catSfx.meow(); }, 280);
-            triggerAction('stretch', 1700);
-            showBreakToast();
-          }
+        if (toy.bowlActive && feedEndsAt > 0 && feedTotalSecs > 0) {
+          toy.bowlFill = Math.max(0.12, Math.min(1, (feedEndsAt - Date.now()) / (feedTotalSecs * 1000)));
+        }
 
-          if (toyEl && settings.toyMode !== 'none') {
-            const dToyX = toyX - targetX;
-            const dToyY = toyY - targetY;
-            const distToy = Math.hypot(dToyX, dToyY);
-            if (distToy < 44 * Math.max(0.75, sc) && toyCooldown <= 0) {
-              toyCooldown = 0.24;
-              const nx = distToy > 1 ? dToyX / distToy : Math.cos(Math.random() * Math.PI * 2);
-              const ny = distToy > 1 ? dToyY / distToy : Math.sin(Math.random() * Math.PI * 2);
-              const kick = 320 + Math.min(280, Math.hypot(velX, velY) * 0.45);
-              toyVx = nx * kick + velX * 0.35;
-              toyVy = ny * kick + velY * 0.35;
-              catSfx.toyBat();
-              if (!overrideState && !isLeftHeld) {
-                triggerAction(nx >= 0 ? 'right_paw' : 'left_paw', 240);
-              }
+        if (settings.pomodoroEnabled && now - lastPomodoroAt >= settings.pomodoroMins * 60_000) {
+          lastPomodoroAt = now;
+          catSfx.pomodoroChime();
+          window.setTimeout(() => { if (!disposed) catSfx.meow(); }, 280);
+          triggerAction('stretch', 1700);
+          showBreakToast();
+        }
+
+        const dirX = Math.sin(facingYaw);
+        const dirY = Math.cos(facingYaw);
+        const idleSecsPre = (now - lastMoveAt) / 1000;
+        const baseIdle = Math.max(4, settings.idleSecs || 8);
+        const isEatingGoal = toy.bowlActive && !toy.bowlPlacing && idleSecsPre > 0.8 && !isLeftHeld;
+        const isPerching = Boolean(
+          !isEatingGoal && settings.windowPerch && perchTarget && idleSecsPre >= baseIdle && !isLeftHeld && !overrideState
+        );
+        // ZERO backward slide on click!
+        const pawReach = settings.offsetPx * sc;
+        const rawGoalX = isEatingGoal ? toy.bowlX - 28 * sc : isPerching && perchTarget ? perchTarget.x : targetX - dirX * pawReach;
+        const rawGoalY = isEatingGoal ? toy.bowlY + 12 * sc : isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 36 * sc - dirY * (pawReach * 0.42);
+        const goalX = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, rawGoalX));
+        const goalY = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, rawGoalY));
+        const springRate = isPerching || isEatingGoal ? 3.8 : 11.5 * settings.speed;
+        const springK = 1 - Math.exp(-dt * springRate);
+
+        const nextX = posX + (goalX - posX) * springK;
+        const nextY = posY + (goalY - posY) * springK;
+        velX = (nextX - posX) / dt;
+        velY = (nextY - posY) / dt;
+        posX = nextX;
+        posY = nextY;
+
+        typingTap = Math.max(0, typingTap - dt * 5.8);
+        typingHold = Math.max(0, typingHold - dt * 1.15);
+        typingBlinkPulse = Math.max(0, typingBlinkPulse - dt * 7.2);
+        const typingHappy = now < typingHappyUntil;
+        const targetBeat = settings.musicBounce ? Math.max(0, (audioPeak - 0.04) * 1.35) : 0;
+        smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 18 : 7)));
+
+        const speed = Math.hypot(velX, velY);
+        const idleSecs = (now - lastMoveAt) / 1000;
+        if (overrideState && now > overrideUntil) overrideState = null;
+
+        if (isLeftHeld && dragDist > 14) {
+          curState = 'drag_grab';
+          wasSleeping = false;
+        } else if (overrideState) {
+          curState = overrideState;
+        } else if (curState === 'run') {
+          curState = speed < 340 ? 'walk' : 'run';
+        } else if (curState === 'walk') {
+          if (speed > 480) curState = 'run';
+          else if (speed < 28) curState = 'idle';
+        } else if (speed > 480) {
+          curState = 'run';
+          wasSleeping = false;
+        } else if (speed > 65) {
+          curState = 'walk';
+          wasSleeping = false;
+        } else if (isEatingGoal && Math.hypot(toy.bowlX - posX, toy.bowlY - posY) < 62) {
+          curState = 'eat';
+        } else if (settings.sleepEnabled && idleSecs > baseIdle + 13) {
+          curState = 'sleep';
+          wasSleeping = true;
+        } else if (settings.sleepEnabled && idleSecs > baseIdle + 8) {
+          curState = 'lie_down';
+        } else if (settings.sleepEnabled && idleSecs > baseIdle + 5) {
+          curState = 'stretch';
+        } else if (settings.sleepEnabled && idleSecs > baseIdle) {
+          curState = 'sit';
+        } else {
+          curState = 'idle';
+        }
+
+        if (curState !== reportedState) {
+          reportedState = curState;
+          onStateChangeRef.current?.(curState);
+        }
+
+        // Step full toy physics (Yarn Verlet, Wind-up Mouse, Feather, Fish, Food Bowl)
+        stepToyPhysics(toy, {
+          dt,
+          elapsed,
+          viewW,
+          viewH,
+          petX: posX,
+          petY: posY,
+          petVelX: velX,
+          petVelY: velY,
+          petScale: sc,
+          cursorX: targetX,
+          cursorY: targetY,
+          toyMode: settings.toyMode,
+          onBat: (nx) => {
+            catSfx.toyBat();
+            if (!overrideState && !isLeftHeld) {
+              triggerAction(nx >= 0 ? 'right_paw' : 'left_paw', 340);
             }
-            toyX += toyVx * dt;
-            toyY += toyVy * dt;
-            const drag = Math.exp(-dt * 2.1);
-            toyVx *= drag;
-            toyVy *= drag;
-            const pad = 28;
-            if (toyX < pad) { toyX = pad; toyVx = Math.abs(toyVx) * 0.8; }
-            if (toyX > viewW - pad) { toyX = viewW - pad; toyVx = -Math.abs(toyVx) * 0.8; }
-            if (toyY < pad) { toyY = pad; toyVy = Math.abs(toyVy) * 0.8; }
-            if (toyY > viewH - pad) { toyY = viewH - pad; toyVy = -Math.abs(toyVy) * 0.8; }
-            const spdToy = Math.hypot(toyVx, toyVy);
-            if (settings.toyMode === 'yarn') {
-              toyRot += toyVx * dt * 0.04;
-              toyEl.style.transform = `translate3d(${(toyX - 15).toFixed(1)}px, ${(toyY - 15).toFixed(1)}px, 0) rotate(${toyRot.toFixed(2)}rad)`;
-            } else {
-              const ang = spdToy > 12 ? Math.atan2(toyVy, toyVx) : toyRot;
-              toyRot = ang;
-              toyEl.style.transform = `translate3d(${(toyX - 16).toFixed(1)}px, ${(toyY - 12).toFixed(1)}px, 0) rotate(${ang.toFixed(2)}rad)`;
-            }
-          }
+          },
+        });
 
-          const dirX = Math.sin(facingYaw);
-          const dirY = Math.cos(facingYaw);
-          const reachBase = settings.offsetPx * sc;
-          const pawReach = (overrideState === 'left_paw' || overrideState === 'right_paw' || overrideState === 'both_paws') ? reachBase * 1.4 : reachBase;
-          const idleSecsPre = (now - lastMoveAt) / 1000;
-          const baseIdlePre = Math.max(4, settings.idleSecs || 8);
-          const isPerching = Boolean(
-            settings.windowPerch &&
-            perchTarget &&
-            idleSecsPre >= baseIdlePre &&
-            !isLeftHeld &&
-            !overrideState
-          );
-          const goalX = isPerching && perchTarget ? perchTarget.x : targetX - dirX * pawReach;
-          const goalY = isPerching && perchTarget ? perchTarget.y - 10 * sc : targetY - 36 * sc - dirY * (pawReach * 0.42);
-          const springRate = isPerching ? 3.8 : 11.5 * settings.speed;
-          const springK = 1 - Math.exp(-dt * springRate);
+        // Step 0–2 real 3D companions
+        const compCount = Math.max(0, Math.min(2, settings.companionCount));
+        stepCompanions({
+          dt,
+          elapsed,
+          agents: companions,
+          count: compCount,
+          mainX: posX,
+          mainY: posY,
+          mainYaw: facingYaw,
+          mainSpecies: settings.species,
+          mode: settings.companionMode,
+          idleSecs,
+          speedMult: settings.speed,
+          sleepEnabled: settings.sleepEnabled,
+          bowlActive: toy.bowlActive && !toy.bowlPlacing,
+          bowlX: toy.bowlX,
+          bowlY: toy.bowlY,
+          boundsW: viewW,
+          boundsH: viewH,
+          mainScale: sc,
+        });
+        for (let i = 0; i < 2; i++) {
+          syncCompanionRig(i, i < compCount ? companions[i].species : null);
+        }
 
-          const nextX = posX + (goalX - posX) * springK;
-          const nextY = posY + (goalY - posY) * springK;
-          velX = (nextX - posX) / dt;
-          velY = (nextY - posY) / dt;
-          posX = nextX;
-          posY = nextY;
+        const showFx = activeFxStyle() !== 'off';
+        if (badgesEl) {
+          badgesEl.style.width = `${sizePx}px`;
+          badgesEl.style.height = `${sizePx}px`;
+          badgesEl.style.transform = `translate3d(${(posX - sizePx / 2).toFixed(1)}px, ${(posY - sizePx / 2).toFixed(1)}px, 0)`;
+        }
+        if (zzzEl) zzzEl.classList.toggle('is-visible', curState === 'sleep');
+        if (spinnerEl) spinnerEl.classList.toggle('is-visible', curState === 'loading');
+        if (dizzyEl) dizzyEl.classList.toggle('is-visible', curState === 'spin_fall' && showFx);
+        if (wiggleEl) wiggleEl.classList.toggle('is-visible', curState === 'purr_turn' && showFx);
+        if (noteEl) noteEl.classList.toggle('is-visible', curState === 'meow' && showFx);
 
-          typingTap = Math.max(0, typingTap - dt * 5.8);
-          typingHold = Math.max(0, typingHold - dt * 1.15);
-          typingBlinkPulse = Math.max(0, typingBlinkPulse - dt * 7.2);
-          const typingHappy = now < typingHappyUntil;
-          const targetBeat = settings.musicBounce ? Math.max(0, (audioPeak - 0.04) * 1.35) : 0;
-          smoothPeak += (targetBeat - smoothPeak) * (1 - Math.exp(-dt * (targetBeat > smoothPeak ? 18 : 7)));
+        const yawDiff = shortestAngleDiff(facingYaw, targetYaw);
+        facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
 
-          const speed = Math.hypot(velX, velY);
-          const idleSecs = (now - lastMoveAt) / 1000;
+        if (curState !== prevState) {
+          prevState = curState;
+          stateStartedAt = now;
+        }
+        const stateTime = (now - stateStartedAt) / 1000;
 
-          if (overrideState && now > overrideUntil) overrideState = null;
+        const isCalm =
+          (curState === 'idle' || curState === 'sit' || curState === 'lie_down' || curState === 'sleep') &&
+          !overrideState &&
+          !settings.showBones &&
+          typingTap < 0.02 &&
+          typingBlinkPulse < 0.02 &&
+          speed < 12 &&
+          Math.abs(yawDiff) < 0.02 &&
+          compCount === 0 &&
+          !toy.active &&
+          !toy.bowlPlacing;
+        const minIntervalMs =
+          settings.gpuMode === 'eco'
+            ? (isCalm ? 66 : 33)
+            : settings.gpuMode === 'high'
+              ? (isCalm ? 24 : 0)
+              : (isCalm ? 32 : 0);
 
-          const baseIdle = Math.max(4, settings.idleSecs || 8);
-          if (isLeftHeld && dragDist > 14) {
-            curState = 'drag_grab';
-            wasSleeping = false;
-          } else if (overrideState) {
-            curState = overrideState;
-          } else if (curState === 'run') {
-            curState = speed < 340 ? 'walk' : 'run';
-          } else if (curState === 'walk') {
-            if (speed > 480) curState = 'run';
-            else if (speed < 28) curState = 'idle';
-          } else if (speed > 480) {
-            curState = 'run';
-            wasSleeping = false;
-          } else if (speed > 65) {
-            curState = 'walk';
-            wasSleeping = false;
-          } else if (settings.sleepEnabled && idleSecs > baseIdle + 13) {
-            curState = 'sleep';
-            wasSleeping = true;
-          } else if (settings.sleepEnabled && idleSecs > baseIdle + 8) {
-            curState = 'lie_down';
-          } else if (settings.sleepEnabled && idleSecs > baseIdle + 5) {
-            curState = 'stretch';
-          } else if (settings.sleepEnabled && idleSecs > baseIdle) {
-            curState = 'sit';
-          } else {
-            curState = 'idle';
-          }
+        if (minIntervalMs === 0 || now - lastRenderAt >= minIntervalMs) {
+          lastRenderAt = now;
 
-          if (curState !== reportedState) {
-            reportedState = curState;
-            onStateChangeRef.current?.(curState);
-          }
-
-          const showFx = activeFxStyle() !== 'off';
-          if (zzzEl) zzzEl.classList.toggle('is-visible', curState === 'sleep');
-          if (spinnerEl) spinnerEl.classList.toggle('is-visible', curState === 'loading');
-          if (dizzyEl) dizzyEl.classList.toggle('is-visible', curState === 'spin_fall' && showFx);
-          if (wiggleEl) wiggleEl.classList.toggle('is-visible', curState === 'purr_turn' && showFx);
-          if (noteEl) noteEl.classList.toggle('is-visible', curState === 'meow' && showFx);
-
-          // Full 360° smooth rotation follows mouse movement & drag direction (head stays calm on click!)
-          const yawDiff = shortestAngleDiff(facingYaw, targetYaw);
-          facingYaw += yawDiff * (1 - Math.exp(-dt * 12.5 * settings.speed));
-
-          if (curState !== prevState) {
-            prevState = curState;
-            stateStartedAt = now;
-          }
-          const stateTime = (now - stateStartedAt) / 1000;
-
-          const isCalm =
-            (curState === 'idle' || curState === 'sit' || curState === 'lie_down' || curState === 'sleep') &&
-            !overrideState &&
-            !settings.showBones &&
-            typingTap < 0.02 &&
-            typingBlinkPulse < 0.02 &&
-            speed < 12 &&
-            Math.abs(yawDiff) < 0.02;
-          const minIntervalMs =
-            settings.gpuMode === 'eco'
-              ? (isCalm ? 66 : 33)
-              : settings.gpuMode === 'high'
-                ? (isCalm ? 24 : 0)
-                : (isCalm ? 32 : 0);
-          const shouldRender = minIntervalMs === 0 || now - lastRenderAt >= minIntervalMs;
-
+          // 1. Update main 3D pet animator
           if (glbLoaded && proceduralAnimator && glbGroup) {
             const res = proceduralAnimator.update({
               dt,
@@ -1048,8 +1180,6 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               typingHold,
               typingHappy,
               beatBounce: smoothPeak,
-              aimPitch,
-              aimReach,
               hoverInteractive: false,
               reducedMotion: false,
             });
@@ -1058,49 +1188,75 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             if (res.impactFx && (res.impactFx === 'left' || res.impactFx === 'right' || res.impactFx === 'both')) {
               spawnImpactBurst(targetX, targetY, res.impactFx);
             }
-
-            const mood = res.eyeMood;
-            const showNormal = mood === 'normal' || mood === 'loading';
-            const showHappy = mood === 'happy';
-            const showSleep = mood === 'sleep';
-            const showDizzy = mood === 'dizzy';
-            for (const m of normalEyeMeshes) m.visible = showNormal;
-            for (const m of happyEyeMeshes) m.visible = showHappy;
-            for (const m of sleepEyeMeshes) m.visible = showSleep;
-            for (const m of dizzyEyeMeshes) m.visible = showDizzy;
-
+            applyEyeMood(res.eyeMood, normalEyeMeshes, happyEyeMeshes, sleepEyeMeshes, dizzyEyeMeshes);
             catRoot.scale.set(sxz, sy, sxz);
             catRoot.rotation.y = facingYaw;
             const tiltMult = curState === 'purr_turn' || curState === 'spin_fall' ? 0 : settings.tiltStrength;
             catRoot.rotation.z = Math.max(-0.20, Math.min(0.20, -yawDiff * 0.14 - velX * 0.00012)) * tiltMult;
             catRoot.rotation.x = Math.max(-0.14, Math.min(0.14, velY * 0.00010)) * tiltMult;
-
             const shScale = Math.max(0.62, 1.0 - res.shadowLift * 0.85);
-            shadowMesh.scale.set(shScale, shScale, 1);
-            shadowMat.opacity = Math.max(0.28, 0.72 * Math.exp(-res.shadowLift * 2.4));
-
+            mainShadow.scale.set(shScale, shScale, 1);
+            mainShadowMat.opacity = Math.max(0.28, 0.72 * Math.exp(-res.shadowLift * 2.4));
             if (boneViz) {
               boneViz.group.visible = settings.showBones;
               if (settings.showBones) boneViz.update();
             }
-          } else {
-            catRoot.rotation.y = 0;
-            fallbackRig.setShowBones(settings.showBones);
-            fallbackRig.update(dt, curState, elapsed, facingYaw);
           }
 
-          if (shouldRender) {
-            lastRenderAt = now;
-            renderer.render(scene, camera);
+          // 2. Update companion 3D animators
+          for (let i = 0; i < compCount; i++) {
+            const slot = companionSlots[i];
+            const ag = companions[i];
+            if (slot.pet && slot.animator) {
+              const cres = slot.animator.update({
+                dt,
+                elapsed: elapsed + ag.blinkOffset,
+                state: ag.state,
+                stateTime: ag.stateTime,
+                speed: Math.hypot(ag.vx, ag.vy),
+                velX: ag.vx,
+                velY: ag.vy,
+                hoverInteractive: false,
+                reducedMotion: false,
+              });
+              const sy = cres.squash;
+              const sxz = 1 / Math.sqrt(Math.max(0.55, sy));
+              applyEyeMood(
+                cres.eyeMood,
+                slot.pet.normalEyeMeshes,
+                slot.pet.happyEyeMeshes,
+                slot.pet.sleepEyeMeshes,
+                slot.pet.dizzyEyeMeshes
+              );
+              slot.rootGroup.scale.set(sxz, sy, sxz);
+              slot.rootGroup.rotation.y = ag.yaw;
+              const shS = Math.max(0.62, 1.0 - cres.shadowLift * 0.85);
+              slot.shadowMesh.scale.set(shS, shS, 1);
+              slot.shadowMat.opacity = Math.max(0.25, 0.65 * Math.exp(-cres.shadowLift * 2.4));
+            }
           }
 
-          const cx = Math.max(sizePx * 0.40, Math.min(viewW - sizePx * 0.40, posX));
-          const cy = Math.max(sizePx * 0.42, Math.min(viewH - sizePx * 0.44, posY));
-          if (Math.abs(cx - lastWrapX) > 0.15 || Math.abs(cy - lastWrapY) > 0.15) {
-            lastWrapX = cx;
-            lastWrapY = cy;
-            wrap.style.transform = `translate3d(${(cx - sizePx / 2).toFixed(1)}px, ${(cy - sizePx / 2).toFixed(1)}px, 0)`;
+          // 3. Render toys & Food Bowl on lightweight 2D canvas
+          if (toyCtx) {
+            toyCtx.setTransform(curDpr, 0, 0, curDpr, 0, 0);
+            toyCtx.clearRect(0, 0, viewW, viewH);
+            drawToys2D(toyCtx, toy, elapsed);
           }
+
+          // 4. Depth-sorted single-pass WebGL render (Main + 0–2 3D companions!)
+          renderer.setScissorTest(false);
+          renderer.clear();
+          renderer.setScissorTest(true);
+          const renderList: Array<{ y: number; fn: () => void }> = [];
+          for (let i = 0; i < compCount; i++) {
+            const ag = companions[i];
+            const cSize = Math.round(sizePx * ag.scaleMult);
+            renderList.push({ y: ag.y, fn: () => renderInBox(companionScenes[i], ag.x, ag.y, cSize) });
+          }
+          renderList.push({ y: posY, fn: () => renderInBox(mainScene, posX, posY, sizePx) });
+          renderList.sort((a, b) => a.y - b.y);
+          for (const item of renderList) item.fn();
+          renderer.setScissorTest(false);
         }
 
         raf = requestAnimationFrame(tick);
@@ -1115,53 +1271,36 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         cancelAnimationFrame(raf);
         if (toastTimer) window.clearTimeout(toastTimer);
         timer.disconnect();
-        accessoryCtrl?.dispose();
-        boneViz?.dispose();
-        if (glbGroup) {
-          if (activePet3D) {
-            activePet3D.dispose();
-            activePet3D = null;
-          } else {
-            glbGroup.traverse((o) => {
-              if (o instanceof THREE.Mesh) o.geometry?.dispose();
-            });
-          }
+        clearActiveModel();
+        for (const slot of companionSlots) {
+          slot.pet?.dispose();
+          slot.shadowMat.dispose();
         }
         extraDisposables.forEach((d) => d.dispose());
         shadowGeo.dispose();
-        shadowMat.dispose();
+        mainShadowMat.dispose();
         shadowTex.dispose();
-        fallbackRig.dispose();
         renderer.dispose();
       };
     }, []);
 
     return (
       <div className={className}>
+        <canvas
+          ref={toyCanvasRef}
+          style={{ position: 'fixed', inset: 0, pointerEvents: 'none', display: 'block' }}
+        />
+        <canvas
+          ref={glCanvasRef}
+          style={{ position: 'fixed', inset: 0, pointerEvents: 'none', display: 'block' }}
+        />
         <div ref={sparkleLayerRef} className="cat-sparkle-layer" />
         <div ref={fxLayerRef} className="cat-fx-layer" />
-        <div ref={toyRef} className="cat-toy" aria-hidden="true">
-          <svg className="cat-toy-yarn" viewBox="0 0 32 32" width="30" height="30">
-            <circle cx="16" cy="16" r="12" fill="#e06d53" stroke="#fff3e6" strokeWidth="1.5" />
-            <path d="M7 12 Q16 18 25 11 M6 19 Q16 12 26 20 M11 6 Q16 16 10 26 M21 6 Q15 16 22 26" fill="none" stroke="#ffd8b8" strokeWidth="1.4" strokeLinecap="round" />
-            <path d="M25 22 Q29 26 27 30" fill="none" stroke="#e06d53" strokeWidth="1.8" strokeLinecap="round" />
-          </svg>
-          <svg className="cat-toy-mouse" viewBox="0 0 36 24" width="32" height="22">
-            <path d="M8 12 Q2 10 1 16" fill="none" stroke="#d49aa3" strokeWidth="1.8" strokeLinecap="round" />
-            <ellipse cx="18" cy="12" rx="10" ry="7" fill="#9ca3af" stroke="#f5f5f5" strokeWidth="1.3" />
-            <circle cx="22" cy="7" r="3" fill="#d1d5db" />
-            <circle cx="22" cy="7" r="1.5" fill="#f3a6b0" />
-            <circle cx="22" cy="17" r="3" fill="#d1d5db" />
-            <circle cx="22" cy="17" r="1.5" fill="#f3a6b0" />
-            <circle cx="28" cy="12" r="1.8" fill="#f27f84" />
-          </svg>
-        </div>
         <div ref={toastRef} className="cat-break-toast" aria-live="polite">
           Time for a short stretch break
         </div>
         <div ref={dotRef} className="cat-cursor-hotspot" />
-        <div ref={wrapRef} className="cat-cursor-wrap">
-          <canvas ref={canvasRef} className="cat-cursor-canvas" width={BASE_SIZE} height={BASE_SIZE} />
+        <div ref={badgesRef} className="cat-cursor-wrap">
           <div ref={zzzRef} className="cat-zzz-indicator">zZ</div>
           <div ref={spinnerRef} className="cat-load-spinner" />
           <div ref={dizzyRef} className="cat-dizzy-stars" aria-hidden="true">

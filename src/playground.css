@@ -490,3 +490,34 @@ body.pg-body {
     max-height: 44vh;
   }
 }
+
+.kc-pet-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+.kc-pet-card {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  border: 1.5px solid rgba(0, 0, 0, 0.10);
+  background: rgba(255, 250, 243, 0.9);
+  padding: 3px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+:root[data-theme='dark'] .kc-pet-card {
+  background: rgba(255, 245, 232, 0.08);
+  border-color: rgba(255, 245, 232, 0.14);
+}
+.kc-pet-card:hover { transform: translateY(-2px) scale(1.05); border-color: #ef8635; }
+.kc-pet-card.is-active {
+  border-color: #ef8635;
+  background: rgba(239, 134, 53, 0.14);
+  box-shadow: 0 0 0 2px rgba(239, 134, 53, 0.25);
+}
+.kc-pet-card img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.kc-pet-fallback { width: 52%; height: 52%; border-radius: 50%; }

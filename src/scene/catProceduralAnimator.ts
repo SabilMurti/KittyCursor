@@ -353,67 +353,70 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         setEyes(1.04);
         dampRate = 14;
       } else if (state === 'left_paw' || state === 'right_paw') {
-        // Clean, crisp PAW-ONLY strike (head, hips & torso stay calm and steady!)
+        // Ultra-crisp PAW-ONLY overhead-to-floor slap! (0.34s, direct keyframe snap = ZERO damping lag!)
+        // Flare outward (rz = sgn * 0.58) so the raised paw clears the big cheek/head cleanly!
         const isL = state === 'left_paw';
         const sgn = isL ? -1 : 1;
         const side = isL ? 'L' : 'R';
-        const u = clamp(stateTime / 0.28, 0, 1);
-        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1); // +1 = UP, -1 = DOWN
-        const reachExt = 1 + 0.16 * clamp(input.aimReach ?? 0.8, 0.3, 1.1);
-        const targetAngle = -1.32 - aimP * 0.42;
+        const u = clamp(stateTime / 0.34, 0, 1);
 
-        if (u < 0.28) {
-          // Quick clean paw wind-up
-          const k = Math.sin((u / 0.28) * Math.PI * 0.5);
-          dampRate = 32;
-          setT(`FL_Up_${side}`, (-2.35 + aimP * 0.20) * k, 0, sgn * 0.22 * k, undefined, 1 + 0.18 * k);
-          setT(`FL_Low_${side}`, -0.18 * k);
-        } else if (u < 0.62) {
-          // Crisp single-paw tap toward cursor direction (head stays STILL!)
-          const k = Math.min(1, (u - 0.28) / 0.14);
+        if (u < 0.32) {
+          // 1) Fast raise HIGH outside the cheek/ear (100% visible — never enters head!)
+          const k = Math.sin((u / 0.32) * Math.PI * 0.5);
+          setT(`FL_Up_${side}`, -2.18 * k, 0, sgn * 0.58 * k, undefined, 1 + 0.42 * k);
+          setT(`FL_Low_${side}`, 0.08 * k);
+        } else if (u < 0.46) {
+          // 2) Lightning 48ms DOWNWARD SMASH straight to the floor!
+          const k = (u - 0.32) / 0.14;
           const snap = k * k;
-          dampRate = 48;
-          setT(`FL_Up_${side}`, -2.35 + (2.35 + targetAngle) * snap, 0, sgn * 0.06 * snap, undefined, reachExt);
-          setT(`FL_Low_${side}`, 0.12 * snap);
-          if (k > 0.25) impactFx = isL ? 'left' : 'right';
+          setT(`FL_Up_${side}`, -2.18 + (2.18 - 0.42) * snap, 0, sgn * (0.58 - 0.52 * snap), undefined, 1.42 - 0.24 * snap);
+          setT(`FL_Low_${side}`, 0.08 + 0.14 * snap);
+          if (k > 0.35) impactFx = isL ? 'left' : 'right';
+        } else if (u < 0.64) {
+          // 3) Crisp floor-contact hold!
+          setT(`FL_Up_${side}`, -0.42, 0, sgn * 0.06, undefined, 1.18);
+          setT(`FL_Low_${side}`, 0.22);
+          impactFx = isL ? 'left' : 'right';
         } else {
-          // Smooth elastic return
-          const rem = Math.pow(1 - (u - 0.62) / 0.38, 2);
-          dampRate = 22;
-          setT(`FL_Up_${side}`, targetAngle * rem, 0, sgn * 0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
-          setT(`FL_Low_${side}`, 0.12 * rem);
+          // 4) Smooth return to standing rest
+          const rem = Math.pow(1 - (u - 0.64) / 0.36, 2);
+          setT(`FL_Up_${side}`, -0.42 * rem, 0, sgn * 0.06 * rem, undefined, 1 + 0.18 * rem);
+          setT(`FL_Low_${side}`, 0.22 * rem);
         }
         setEyes(1.0);
       } else if (state === 'both_paws') {
-        // Clean, crisp DOUBLE-PAW tap (head, hips & torso stay calm and steady!)
-        const u = clamp(stateTime / 0.32, 0, 1);
-        const aimP = clamp(input.aimPitch ?? -0.15, -1, 1);
-        const reachExt = 1 + 0.16 * clamp(input.aimReach ?? 0.8, 0.3, 1.1);
-        const targetAngle = -1.32 - aimP * 0.42;
+        // Ultra-crisp DOUBLE-PAW overhead-to-floor slap! (0.36s, flared clear of cheeks!)
+        const u = clamp(stateTime / 0.36, 0, 1);
 
-        if (u < 0.28) {
-          const k = Math.sin((u / 0.28) * Math.PI * 0.5);
-          dampRate = 32;
-          setT('FL_Up_L', (-2.30 + aimP * 0.20) * k, 0, -0.20 * k, undefined, 1 + 0.16 * k);
-          setT('FL_Low_L', -0.16 * k);
-          setT('FL_Up_R', (-2.30 + aimP * 0.20) * k, 0, 0.20 * k, undefined, 1 + 0.16 * k);
-          setT('FL_Low_R', -0.16 * k);
-        } else if (u < 0.64) {
-          const k = Math.min(1, (u - 0.28) / 0.14);
+        if (u < 0.32) {
+          const k = Math.sin((u / 0.32) * Math.PI * 0.5);
+          setT('FL_Up_L', -2.18 * k, 0, -0.58 * k, undefined, 1 + 0.40 * k);
+          setT('FL_Low_L', 0.08 * k);
+          setT('FL_Up_R', -2.18 * k, 0, 0.58 * k, undefined, 1 + 0.40 * k);
+          setT('FL_Low_R', 0.08 * k);
+        } else if (u < 0.46) {
+          const k = (u - 0.32) / 0.14;
           const snap = k * k;
-          dampRate = 48;
-          setT('FL_Up_L', -2.30 + (2.30 + targetAngle) * snap, 0, -0.06 * snap, undefined, reachExt);
-          setT('FL_Low_L', 0.12 * snap);
-          setT('FL_Up_R', -2.30 + (2.30 + targetAngle) * snap, 0, 0.06 * snap, undefined, reachExt);
-          setT('FL_Low_R', 0.12 * snap);
-          if (k > 0.25) impactFx = 'both';
+          const ang = -2.18 + (2.18 - 0.42) * snap;
+          const low = 0.08 + 0.14 * snap;
+          const ext = 1.40 - 0.22 * snap;
+          setT('FL_Up_L', ang, 0, -0.58 + 0.52 * snap, undefined, ext);
+          setT('FL_Low_L', low);
+          setT('FL_Up_R', ang, 0, 0.58 - 0.52 * snap, undefined, ext);
+          setT('FL_Low_R', low);
+          if (k > 0.35) impactFx = 'both';
+        } else if (u < 0.64) {
+          setT('FL_Up_L', -0.42, 0, -0.06, undefined, 1.18);
+          setT('FL_Low_L', 0.22);
+          setT('FL_Up_R', -0.42, 0, 0.06, undefined, 1.18);
+          setT('FL_Low_R', 0.22);
+          impactFx = 'both';
         } else {
           const rem = Math.pow(1 - (u - 0.64) / 0.36, 2);
-          dampRate = 22;
-          setT('FL_Up_L', targetAngle * rem, 0, -0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
-          setT('FL_Low_L', 0.12 * rem);
-          setT('FL_Up_R', targetAngle * rem, 0, 0.06 * rem, undefined, 1 + (reachExt - 1) * rem);
-          setT('FL_Low_R', 0.12 * rem);
+          setT('FL_Up_L', -0.42 * rem, 0, -0.06 * rem, undefined, 1 + 0.18 * rem);
+          setT('FL_Low_L', 0.22 * rem);
+          setT('FL_Up_R', -0.42 * rem, 0, 0.06 * rem, undefined, 1 + 0.18 * rem);
+          setT('FL_Low_R', 0.22 * rem);
         }
         setEyes(1.0);
       } else if (state === 'scroll_scratch') {
@@ -856,11 +859,17 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
       // Allow deeper squash/stretch for super snappy anime paw slams!
       squashCur += (clamp(targetSquash, 0.70, 1.24) - squashCur) * (1 - Math.exp(-dt * 18));
 
-      // ALWAYS smooth-interpolate every bone (zero 1-frame teleport snapping!)
+      // Direct snap on active slap paw(s) so overhead raise & downward smash NEVER get swallowed by damping lag!
+      const isPawSlap = state === 'left_paw' || state === 'right_paw' || state === 'both_paws';
       const damp = 1 - Math.exp(-dt * dampRate);
       for (const [name, entry] of bones) {
         const t = targets.get(name) ?? ZERO;
-        applyBone(entry, t, damp, state === 'spin_fall' && name === 'Root');
+        const snapThis =
+          (state === 'spin_fall' && name === 'Root') ||
+          (isPawSlap &&
+            ((state !== 'right_paw' && (name === 'FL_Up_L' || name === 'FL_Low_L')) ||
+              (state !== 'left_paw' && (name === 'FL_Up_R' || name === 'FL_Low_R'))));
+        applyBone(entry, t, damp, snapThis);
       }
 
       // Smooth Hips offset
