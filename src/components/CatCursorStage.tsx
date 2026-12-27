@@ -39,7 +39,9 @@ export interface CatCursorStageHandle {
   setFullscreenHidden: (hidden: boolean) => void;
   setPerchTarget: (target: PerchTarget | null) => void;
   setAudioPeak: (peak: number) => void;
-  resetToy: () => void;
+  resetToy?: () => void;
+  setFeedState?: (feed: import('../types').FeedState) => void;
+  setBowlPlacing?: (active: boolean) => void;
   clampBounds: () => void;
 }
 
@@ -80,7 +82,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       setFullscreenHidden: (hidden) => handleApiRef.current?.setFullscreenHidden(hidden),
       setPerchTarget: (target) => handleApiRef.current?.setPerchTarget(target),
       setAudioPeak: (peak) => handleApiRef.current?.setAudioPeak(peak),
-      resetToy: () => handleApiRef.current?.resetToy(),
+      resetToy: () => handleApiRef.current?.resetToy?.(),
       clampBounds: () => handleApiRef.current?.clampBounds(),
     }));
 
@@ -244,6 +246,9 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           animeMatRef.uniforms.uBlush.value.set(p.blush);
           animeMatRef.uniforms.uMouth.value.set(p.mouth);
           animeMatRef.uniforms.uStripeStrength.value = p.showStripes;
+          if (animeMatRef.uniforms.uPointMask) {
+            animeMatRef.uniforms.uPointMask.value = p.pointMask ?? 0.0;
+          }
         }
         if (eyeRingMatRef) eyeRingMatRef.color.set(p.eyeRing);
         if (pupilMatRef) pupilMatRef.color.set(p.pupil);

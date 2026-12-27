@@ -28,6 +28,7 @@ pub const EVT_DBLCLICK: u32 = 1 << 6;
 pub const EVT_VOLUME: u32 = 1 << 7;
 // Privacy-safe typing pulse (NO key codes, NO characters ever read or stored!)
 pub const EVT_TYPE_TAP: u32 = 1 << 8;
+pub const EVT_CANCEL: u32 = 1 << 9;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +144,7 @@ mod imp {
         fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
         fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
         fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
+        fn GetAsyncKeyState(v_key: i32) -> i16;
     }
 
     #[link(name = "shell32")]
@@ -161,7 +163,10 @@ mod imp {
     const HWND_TOPMOST: isize = -1;
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const VK_CONTROL: i32 = 0x11;
+    const VK_ESCAPE: u32 = 0x1B;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const GWL_STYLE: i32 = -16;
     const GWL_EXSTYLE: i32 = -20;
@@ -244,7 +249,10 @@ mod imp {
     static ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
     static EVENT_FLAGS: AtomicU32 = AtomicU32::new(0);
     static LAST_LDOWN_MS: AtomicU64 = AtomicU64::new(0);
+    static LAST_RDOWN_MS: AtomicU64 = AtomicU64::new(0);
     static LAST_TYPE_MS: AtomicU64 = AtomicU64::new(0);
+    static COMPACT_OVERLAY_ON: AtomicBool = AtomicBool::new(true);
+    static BOWL_PLACING: AtomicBool = AtomicBool::new(false);
     static TYPING_RHYTHM_ON: AtomicBool = AtomicBool::new(true);
     static WINDOW_PERCH_ON: AtomicBool = AtomicBool::new(true);
     static MUSIC_BOUNCE_ON: AtomicBool = AtomicBool::new(false);
@@ -260,9 +268,9 @@ mod imp {
     fn theme_to_idx(theme: &str) -> u32 {
         match theme {
             "black" => 1,
-            "cream" => 2,
+            "cream" | "siamese" => 2,
             "calico" => 3,
-            "gray" => 4,
+            "gray" | "silver_tabby" => 4,
             "white" => 5,
             _ => 0,
         }
@@ -356,6 +364,42 @@ mod imp {
             1 => y <= b.y + margin,
             2 => x >= b.x + b.width - margin,
             _ => y >= b.y + b.height - margin,
+        }
+    }
+
+    pub fn set_compact_overlay(enabled: bool) {
+        COMPACT_OVERLAY_ON.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_bowl_placing(active: bool) {
+        BOWL_PLACING.store(active, Ordering::Relaxed);
+    }
+
+    pub fn apply_overlay_rect(x_logical: f64, y_logical: f64, w_logical: f64, h_logical: f64, sf: f64) {
+        let h = OVERLAY_HWND.load(Ordering::Relaxed);
+        if h == 0 || !x_logical.is_finite() || !y_logical.is_finite() || !w_logical.is_finite() || !h_logical.is_finite() {
+            return;
+        }
+        let scale = if sf.is_finite() && sf > 0.1 { sf } else { 1.0 };
+        let b = overlay_bounds();
+        let ox = ORIGIN_X.load(Ordering::Relaxed);
+        let oy = ORIGIN_Y.load(Ordering::Relaxed);
+        let px = ox + (x_logical * scale).round() as i32;
+        let py = oy + (y_logical * scale).round() as i32;
+        let pw = (w_logical * scale).round().clamp(120.0, b.width as f64) as i32;
+        let ph = (h_logical * scale).round().clamp(120.0, b.height as f64) as i32;
+        let cx = px.clamp(b.x, (b.x + b.width - pw).max(b.x));
+        let cy = py.clamp(b.y, (b.y + b.height - ph).max(b.y));
+        unsafe {
+            SetWindowPos(
+                h as *mut c_void,
+                0,
+                cx,
+                cy,
+                pw,
+                ph,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -612,19 +656,30 @@ mod imp {
                     EVENT_FLAGS.fetch_or(EVT_LEFT_UP, Ordering::Relaxed);
                 }
                 WM_RBUTTONDOWN => {
-                    EVENT_FLAGS.fetch_or(EVT_RIGHT_DOWN, Ordering::Relaxed);
+                    // 60ms right-click debounce (enorsona/cat-cursor MIT pattern)
+                    let t = now_ms();
+                    let prev = LAST_RDOWN_MS.load(Ordering::Relaxed);
+                    if prev == 0 || t.saturating_sub(prev) >= 60 {
+                        LAST_RDOWN_MS.store(t, Ordering::Relaxed);
+                        EVENT_FLAGS.fetch_or(EVT_RIGHT_DOWN, Ordering::Relaxed);
+                    }
                 }
                 WM_MBUTTONDOWN => {
                     EVENT_FLAGS.fetch_or(EVT_MIDDLE_DOWN, Ordering::Relaxed);
                 }
                 WM_MOUSEWHEEL => {
-                    let delta = (info.mouse_data >> 16) as i16;
-                    if delta > 0 {
-                        EVENT_FLAGS.fetch_or(EVT_WHEEL_UP, Ordering::Relaxed);
-                    } else if delta < 0 {
-                        EVENT_FLAGS.fetch_or(EVT_WHEEL_DOWN, Ordering::Relaxed);
+                    // Ctrl+Scroll zoom guard: never trigger tail-whip/scratch while zooming browser/IDE!
+                    let ctrl_down = GetAsyncKeyState(VK_CONTROL) < 0;
+                    if !ctrl_down {
+                        let delta = (info.mouse_data >> 16) as i16;
+                        if delta > 0 {
+                            EVENT_FLAGS.fetch_or(EVT_WHEEL_UP, Ordering::Relaxed);
+                        } else if delta < 0 {
+                            EVENT_FLAGS.fetch_or(EVT_WHEEL_DOWN, Ordering::Relaxed);
+                        }
                     }
                 }
+                // Explicitly ignore side mouse buttons (WM_XBUTTONDOWN 0x020B / WM_XBUTTONUP 0x020C)
                 _ => {}
             }
         }
@@ -674,6 +729,8 @@ mod imp {
             let info = &*(l_param as *const KbdllHookStruct);
             if matches!(info.vk_code, VK_VOLUME_MUTE | VK_VOLUME_DOWN | VK_VOLUME_UP) {
                 EVENT_FLAGS.fetch_or(EVT_VOLUME, Ordering::Relaxed);
+            } else if info.vk_code == VK_ESCAPE && BOWL_PLACING.load(Ordering::Relaxed) {
+                EVENT_FLAGS.fetch_or(EVT_CANCEL, Ordering::Relaxed);
             } else if TYPING_RHYTHM_ON.load(Ordering::Relaxed) {
                 // Privacy-safe rhythm pulse ONLY — vk_code is NOT inspected, logged, or stored!
                 let t = now_ms();
@@ -858,8 +915,11 @@ mod imp {
                         }
                     }
 
-                    // Dynamic multi-monitor & taskbar edge hot-plug check (~1s)
+                    // Dynamic multi-monitor & taskbar edge hot-plug check (~1s) + keep-awake timer tick
                     if ticks % 64 == 0 {
+                        if let Some(expired) = crate::keep_awake::tick_and_check_expired() {
+                            let _ = app.emit("feed-state", expired);
+                        }
                         let (ah, edge, _) = taskbar_info();
                         tb_autohide = ah;
                         tb_edge = edge;
@@ -867,12 +927,14 @@ mod imp {
                         if b != last_bounds {
                             last_bounds = b;
                             set_overlay_origin(b.x, b.y);
-                            if let Some(overlay) = app.get_webview_window("overlay") {
-                                let _ = overlay.set_position(PhysicalPosition::new(b.x, b.y));
-                                let _ = overlay.set_size(PhysicalSize::new(b.width as u32, b.height as u32));
-                                if let Ok(sf) = overlay.scale_factor() {
-                                    if sf > 0.1 {
-                                        cur_sf = sf;
+                            if !COMPACT_OVERLAY_ON.load(Ordering::Relaxed) {
+                                if let Some(overlay) = app.get_webview_window("overlay") {
+                                    let _ = overlay.set_position(PhysicalPosition::new(b.x, b.y));
+                                    let _ = overlay.set_size(PhysicalSize::new(b.width as u32, b.height as u32));
+                                    if let Ok(sf) = overlay.scale_factor() {
+                                        if sf > 0.1 {
+                                            cur_sf = sf;
+                                        }
                                     }
                                 }
                             }
@@ -928,6 +990,10 @@ mod imp {
     }
     pub fn set_overlay_origin(_x: i32, _y: i32) {}
     pub fn set_overlay_hwnd(_raw: isize) {}
+    pub fn set_compact_overlay(_enabled: bool) {}
+    pub fn set_bowl_placing(_active: bool) {}
+    pub fn apply_overlay_rect(_x: f64, _y: f64, _w: f64, _h: f64, _sf: f64) {}
+
     pub fn raise_overlay_topmost() {}
     pub fn force_emit_cursor() {}
     pub fn set_os_cursor_policy(_hidden: bool, _keep_ibeam: bool, _shell_cursor_mode: &str, _fur_theme: &str, _auto_hide_fullscreen: bool) {}
@@ -937,4 +1003,4 @@ mod imp {
     pub fn stop() {}
 }
 
-pub use imp::{force_emit_cursor, overlay_bounds, raise_overlay_topmost, restore_os_cursor, set_companion_flags, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop};
+pub use imp::{apply_overlay_rect, force_emit_cursor, overlay_bounds, raise_overlay_topmost, restore_os_cursor, set_bowl_placing, set_compact_overlay, set_companion_flags, set_os_cursor_policy, set_overlay_hwnd, set_overlay_origin, start, stop};

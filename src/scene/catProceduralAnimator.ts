@@ -782,13 +782,136 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
         }
         setEyes(1.0);
         dampRate = 14;
+      } else if (state === 'loaf') {
+        // Warm cozy bread-bun loaf: legs tucked snug beneath chest, serene sleepy blink
+        const br = Math.sin(elapsed * 1.9);
+        hipsOffset.y = -0.105 + br * 0.008;
+        targetSquash = 0.88 - br * 0.02;
+        setT('Spine_01', 0.06, 0, 0);
+        setT('Head', 0.14 + br * 0.03, 0, Math.sin(elapsed * 0.9) * 0.06);
+        setT('FL_Up_L', -1.32, 0, -0.10);
+        setT('FL_Low_L', 1.25);
+        setT('FL_Up_R', -1.32, 0, 0.10);
+        setT('FL_Low_R', 1.25);
+        setT('BL_Up_L', -1.25, 0, -0.14);
+        setT('BL_Low_L', 1.15);
+        setT('BL_Up_R', -1.25, 0, 0.14);
+        setT('BL_Low_R', 1.15);
+        setT('Tail_01', -0.95, 0.52, 0.58);
+        setT('Tail_02', 0.12, 0.36, 0.44);
+        setT('Tail_03', 0.14, 0.28, 0.36);
+        setEyes(0.45);
+        eyeMood = 'normal';
+        dampRate = 8;
+      } else if (state === 'groom') {
+        // Cute face-wash paw lick cycle
+        const w = Math.sin(elapsed * 6.8);
+        const lift = 0.5 + 0.5 * Math.sin(elapsed * 6.8 - 0.6);
+        hipsOffset.y = -0.04;
+        setT('Hips', -0.28);
+        setT('Spine_02', -0.18);
+        setT('Head', 0.18 + w * 0.10, -0.16, -0.14 + w * 0.12);
+        setT('FL_Up_L', -1.55 - lift * 0.48, 0.24, -0.22);
+        setT('FL_Low_L', 0.95 + w * 0.28);
+        setT('BL_Up_L', -0.95, 0, -0.18);
+        setT('BL_Up_R', -0.95, 0, 0.18);
+        setTailWave(-0.22, 2.2, 0.18, elapsed, 0.2, 0.5);
+        setEyes(lift > 0.55 ? 0.22 : blinkY);
+        eyeMood = lift > 0.55 ? 'happy' : 'normal';
+        dampRate = 14;
+      } else if (state === 'knead') {
+        // Rhythmic alternating soft biscuit-making paws
+        const k = Math.sin(elapsed * 8.6);
+        hipsOffset.y = -0.03 + Math.abs(k) * 0.015;
+        targetSquash = 0.96 + Math.abs(k) * 0.04;
+        setT('Spine_02', 0.08 + k * 0.04);
+        setT('Head', 0.10 + Math.sin(elapsed * 4.3) * 0.05, 0, Math.sin(elapsed * 2.15) * 0.06);
+        setT('FL_Up_L', -0.45 + k * 0.42);
+        setT('FL_Low_L', 0.35 - k * 0.25);
+        setT('FL_Up_R', -0.45 - k * 0.42);
+        setT('FL_Low_R', 0.35 + k * 0.25);
+        setTailWave(0.12, 3.4, 0.22, elapsed, 0, 0.7);
+        setEyes(0.24);
+        eyeMood = 'happy';
+        dampRate = 14;
+      } else if (state === 'tail_chase') {
+        // Playful tight spinning loop chasing its own tail
+        const sp = elapsed * 9.5;
+        hipsOffset.y = 0.04 * Math.abs(Math.sin(sp));
+        setT('Root', 0, sp, Math.sin(sp) * 0.10);
+        setT('Spine_01', 0, 0.25, 0);
+        setT('Spine_02', 0, 0.28, 0);
+        setT('Head', 0.08, 0.48, 0.14);
+        setT('FL_Up_L', Math.sin(sp) * 0.52);
+        setT('FL_Up_R', -Math.sin(sp) * 0.52);
+        setT('BL_Up_L', -Math.sin(sp) * 0.45);
+        setT('BL_Up_R', Math.sin(sp) * 0.45);
+        setTailWave(0.18, 8.0, 0.52, elapsed, 0.65, 1.0);
+        setEyes(1.08);
+        dampRate = 16;
+      } else if (state === 'scratch_ear') {
+        // Adorable rapid hind-leg flutter behind the ear
+        const fl = Math.sin(elapsed * 24);
+        hipsOffset.y = -0.05;
+        setT('Hips', -0.22, 0.14, 0.12);
+        setT('Head', 0.12, -0.20, -0.34);
+        setT('Ear_L', 0.18 + fl * 0.16, 0, -0.24);
+        setT('BL_Up_L', -1.82 + fl * 0.18, 0.22, -0.26);
+        setT('BL_Low_L', 0.92 + fl * 0.24);
+        setTailWave(-0.18, 2.8, 0.16, elapsed, 0.2, 0.5);
+        setEyes(0.24);
+        eyeMood = 'happy';
+        dampRate = 16;
+      } else if (state === 'stalk') {
+        // Low crouch + irresistible butt wiggle anticipation!
+        const wig = Math.sin(elapsed * 20);
+        hipsOffset.y = -0.09;
+        targetSquash = 0.84;
+        setT('Hips', 0.14, wig * 0.16, wig * 0.18);
+        setT('Spine_01', 0.08, -wig * 0.08, -wig * 0.10);
+        setT('Head', -0.18, 0, 0);
+        setT('Ear_L', 0.22, 0, -0.16);
+        setT('Ear_R', 0.22, 0, 0.16);
+        setT('FL_Up_L', -0.62);
+        setT('FL_Up_R', -0.62);
+        setTailWave(-0.34, 9.0, 0.32, elapsed, wig * 0.4, 1.0);
+        setEyes(1.16);
+        dampRate = 16;
+      } else if (state === 'pounce') {
+        const u = clamp(stateTime / 0.52, 0, 1);
+        const arc = Math.sin(u * Math.PI);
+        hipsOffset.y = arc * 0.36;
+        shadowLift = hipsOffset.y;
+        targetSquash = u < 0.5 ? 1.18 : 0.82;
+        setT('Hips', -0.28 * (1 - u * 2));
+        setT('Head', -0.18 * arc);
+        setT('FL_Up_L', -1.28 * arc);
+        setT('FL_Up_R', -1.28 * arc);
+        setT('BL_Up_L', 0.88 * arc);
+        setT('BL_Up_R', 0.88 * arc);
+        setTailWave(0.18, 5.0, 0.24, elapsed, 0, 1.0);
+        setEyes(1.14);
+        dampRate = 20;
+      } else if (state === 'eat') {
+        // Happy rhythmic nibbling bob at the Food Bowl
+        const nib = Math.sin(elapsed * 11);
+        hipsOffset.y = -0.05 + nib * 0.012;
+        setT('Spine_02', 0.22 + nib * 0.08);
+        setT('Head', 0.48 + nib * 0.22, 0, nib * 0.04);
+        setT('FL_Up_L', -0.35);
+        setT('FL_Up_R', -0.35);
+        setTailWave(0.08, 4.2, 0.24, elapsed, 0, 0.8);
+        setEyes(nib > 0.25 ? 0.24 : blinkY);
+        eyeMood = nib > 0.25 ? 'happy' : 'normal';
+        dampRate = 14;
       } else {
         const s = Math.sin(elapsed * 2.1);
-        hipsOffset.y = s * 0.014;
-        setT('Head', s * 0.035, 0, s * 0.05);
-        setTailWave(0, 1.9, 0.16, elapsed, 0, 0.9);
+        hipsOffset.y = s * 0.016;
+        setT('Spine_01', s * 0.025, 0, 0);
+        setT('Head', s * 0.042, Math.sin(elapsed * 0.65) * 0.06, s * 0.055);
+        setTailWave(0, 1.9, 0.19, elapsed, 0, 0.9);
         setEyes(blinkY);
-        dampRate = 8;
+        dampRate = 9;
       }
 
       // Cute rhythmic typing reaction: crisp blink + ^_^ burst + gentle bongo paw, ear flick & tail sway

@@ -19,7 +19,15 @@ export type CatAnimState =
   | 'meow'
   | 'purr_turn'
   | 'spin_fall'
-  | 'loading';
+  | 'loading'
+  | 'groom'
+  | 'loaf'
+  | 'knead'
+  | 'tail_chase'
+  | 'scratch_ear'
+  | 'stalk'
+  | 'pounce'
+  | 'eat';
 
 export interface CatJoints {
   root: THREE.Group;

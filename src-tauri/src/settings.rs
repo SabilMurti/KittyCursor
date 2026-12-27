@@ -18,13 +18,19 @@ pub struct CatSettings {
     pub offset_px: f32,             // 0 .. 48 distance from cursor tip
     pub pet_sensitivity: f32,       // 0.5 .. 1.8 (back-and-forth petting trigger)
     pub idle_secs: f32,             // 4.0 .. 30.0 (seconds before sitting/sleeping)
-    pub fur_theme: String,          // "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
+    pub fur_theme: String,          // "orange" | "black" | "cream" | "calico" | "siamese" | "silver_tabby" | "gray" | "white" | "custom"
     pub custom_fur_hex: String,     // #RRGGBB
     pub custom_stripe_hex: String,  // #RRGGBB
-    pub fur_style: String,          // "smooth" | "fluffy" | "plush"
+    pub fur_style: String,          // "smooth" | "fluffy" | "plush" (3D cat model selector)
+    pub renderer_mode: String,      // "sprite2d" | "3d"
+    pub species: String,            // 12 clean-room procedural 2D animal species
     pub accessory: String,          // "none" | "bow" | "hat" | "glasses" | "collar"
     pub outline_style: String,      // "normal" | "thin" | "none"
-    pub toy_mode: String,           // "none" | "yarn" | "mouse"
+    pub toy_mode: String,           // "none" | "yarn" | "mouse" | "feather" | "fish" | "surprise"
+    pub laser_pounce: bool,         // stalk & pounce when cursor wiggles 85-230px away
+    pub companion_count: u8,        // 0..=2 extra mini companions
+    pub companion_mode: String,     // "mini" | "mixed"
+    pub compact_overlay: bool,      // shrink overlay HWND to active pet/toy bounding box
     pub typing_rhythm: bool,        // bongo-style tap on keydown (ZERO keylogging!)
     pub window_perch: bool,         // trots to active window title bar when idle
     pub music_bounce: bool,         // subtle rhythmic bounce from system output peak meter
@@ -64,9 +70,15 @@ impl Default for CatSettings {
             custom_fur_hex: "#ee8e35".to_string(),
             custom_stripe_hex: "#c55f14".to_string(),
             fur_style: "fluffy".to_string(),
+            renderer_mode: "sprite2d".to_string(),
+            species: "cat".to_string(),
             accessory: "none".to_string(),
             outline_style: "normal".to_string(),
             toy_mode: "none".to_string(),
+            laser_pounce: true,
+            companion_count: 0,
+            companion_mode: "mini".to_string(),
+            compact_overlay: true,
             typing_rhythm: true,
             window_perch: true,
             music_bounce: false,
@@ -117,7 +129,7 @@ impl CatSettings {
         }
         if !matches!(
             self.fur_theme.as_str(),
-            "orange" | "black" | "cream" | "calico" | "gray" | "white" | "custom"
+            "orange" | "black" | "cream" | "calico" | "siamese" | "silver_tabby" | "gray" | "white" | "custom"
         ) {
             self.fur_theme = "orange".to_string();
         }
@@ -125,6 +137,26 @@ impl CatSettings {
         self.custom_stripe_hex = sanitize_hex(&self.custom_stripe_hex, "#c55f14");
         if !matches!(self.fur_style.as_str(), "smooth" | "fluffy" | "plush") {
             self.fur_style = "fluffy".to_string();
+        }
+        if !matches!(self.renderer_mode.as_str(), "sprite2d" | "3d") {
+            self.renderer_mode = "sprite2d".to_string();
+        }
+        if !matches!(
+            self.species.as_str(),
+            "cat"
+                | "fox"
+                | "bunny"
+                | "puppy"
+                | "bear"
+                | "shiba"
+                | "red_panda"
+                | "hamster"
+                | "duck"
+                | "frog"
+                | "penguin"
+                | "capybara"
+        ) {
+            self.species = "cat".to_string();
         }
         if !matches!(
             self.accessory.as_str(),
@@ -135,8 +167,15 @@ impl CatSettings {
         if !matches!(self.outline_style.as_str(), "normal" | "thin" | "none") {
             self.outline_style = "normal".to_string();
         }
-        if !matches!(self.toy_mode.as_str(), "none" | "yarn" | "mouse") {
+        if !matches!(
+            self.toy_mode.as_str(),
+            "none" | "yarn" | "mouse" | "feather" | "fish" | "surprise"
+        ) {
             self.toy_mode = "none".to_string();
+        }
+        self.companion_count = self.companion_count.min(2);
+        if !matches!(self.companion_mode.as_str(), "mini" | "mixed") {
+            self.companion_mode = "mini".to_string();
         }
         if !matches!(self.shell_cursor_mode.as_str(), "cat" | "os" | "off") {
             self.shell_cursor_mode = if self.restore_on_shell {

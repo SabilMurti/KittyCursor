@@ -14,16 +14,20 @@ import {
   Undo2,
   Upload,
 } from 'lucide-react';
+import { SPECIES_LIST } from '../scene/speciesCatalog';
 import {
   DEFAULT_SETTINGS,
   FUR_PALETTES,
   type AccessoryType,
   type CatSettings,
+  type CompanionMode,
+  type FeedState,
   type FurStyle,
   type FurTheme,
   type FxStyle,
   type GpuMode,
   type OutlineStyle,
+  type RendererMode,
   type ShellCursorMode,
   type ToyMode,
   type UpdateInfo,
@@ -34,8 +38,18 @@ const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
   'black',
   'cream',
   'calico',
+  'siamese',
+  'silver_tabby',
   'gray',
   'white',
+];
+const RENDERER_OPTIONS: Array<{ id: RendererMode; label: string }> = [
+  { id: 'sprite2d', label: '2D Animals' },
+  { id: '3d', label: '3D Cat' },
+];
+const COMPANION_MODE_OPTIONS: Array<{ id: CompanionMode; label: string }> = [
+  { id: 'mini', label: 'Mini Clones' },
+  { id: 'mixed', label: 'Mixed' },
 ];
 const FX_OPTIONS: Array<{ id: FxStyle; label: string }> = [
   { id: 'minimal', label: 'Minimal' },
@@ -62,6 +76,9 @@ const TOY_OPTIONS: Array<{ id: ToyMode; label: string }> = [
   { id: 'none', label: 'Off' },
   { id: 'yarn', label: 'Yarn' },
   { id: 'mouse', label: 'Mouse' },
+  { id: 'feather', label: 'Feather' },
+  { id: 'fish', label: 'Fish' },
+  { id: 'surprise', label: 'Random' },
 ];
 const SHELL_CURSOR_OPTIONS: Array<{ id: ShellCursorMode; label: string }> = [
   { id: 'cat', label: 'Cat (.ani)' },
@@ -77,10 +94,16 @@ const PREVIEW_ANIMS: Array<{ id: string; label: string }> = [
   { id: 'left_paw', label: 'Slap' },
   { id: 'both_paws', label: 'Both' },
   { id: 'drag_grab', label: 'Drag' },
-  { id: 'loading', label: 'Load' },
-  { id: 'meow', label: 'Meow' },
+  { id: 'groom', label: 'Groom' },
+  { id: 'loaf', label: 'Loaf' },
+  { id: 'knead', label: 'Knead' },
+  { id: 'tail_chase', label: 'Tail Chase' },
+  { id: 'scratch_ear', label: 'Scratch Ear' },
+  { id: 'pounce', label: 'Pounce' },
+  { id: 'eat', label: 'Eat' },
   { id: 'purr_turn', label: 'Belly Rub' },
   { id: 'spin_fall', label: 'Dizzy' },
+  { id: 'meow', label: 'Meow' },
   { id: 'stretch', label: 'Stretch' },
   { id: 'sleep', label: 'Sleep' },
 ];
@@ -470,7 +493,40 @@ export const SettingsApp: React.FC = () => {
 
           <section className="win-card">
             <h2 className="win-card-title">Appearance</h2>
-            <div className="win-field-label">Fur Palette</div>
+            <div className="win-field-label">Renderer</div>
+            <div className="win-segmented">
+              {RENDERER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`win-seg-btn ${settings.rendererMode === opt.id ? 'is-active' : ''}`}
+                  onClick={() => patch({ rendererMode: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {settings.rendererMode === 'sprite2d' && (
+              <>
+                <div className="win-field-label">Animal (12 Species)</div>
+                <div className="win-pill-grid">
+                  {SPECIES_LIST.map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      className={`win-pill-btn ${settings.species === sp.id ? 'is-active' : ''}`}
+                      onClick={() => patch({ species: sp.id })}
+                    >
+                      <span className="win-swatch-dot" style={{ background: sp.body }} />
+                      <span>{sp.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <div className="win-field-label">Cat Coat Palette</div>
             <div className="win-pill-grid">
               {THEME_PRESETS.map((id) => {
                 const p = FUR_PALETTES[id];
@@ -669,6 +725,79 @@ export const SettingsApp: React.FC = () => {
             </label>
 
             <ToggleRow
+              label="Compact Overlay Window"
+              desc="Tracks pet in a small dynamic window to save RAM/GPU & free taskbar"
+              checked={settings.compactOverlay}
+              onChange={() => patch({ compactOverlay: !settings.compactOverlay })}
+            />
+            <ToggleRow
+              label="Laser Pounce"
+              desc="Wiggle cursor 85–230px away to trigger stalk & pounce"
+              checked={settings.laserPounce}
+              onChange={() => patch({ laserPounce: !settings.laserPounce })}
+            />
+            <div className="win-field-label">Companions (2D Mode)</div>
+            <div className="win-segmented">
+              {[0, 1, 2].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`win-seg-btn ${settings.companionCount === n ? 'is-active' : ''}`}
+                  onClick={() => patch({ companionCount: n })}
+                >
+                  {n === 0 ? 'Solo' : `+${n}`}
+                </button>
+              ))}
+            </div>
+            {settings.companionCount > 0 && (
+              <div className="win-segmented" style={{ marginTop: 6 }}>
+                {COMPANION_MODE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`win-seg-btn ${settings.companionMode === opt.id ? 'is-active' : ''}`}
+                    onClick={() => patch({ companionMode: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="win-field-label">Feed (Keep Screen Awake)</div>
+            <div className="win-pill-grid">
+              {[
+                { m: 15, l: '15m' },
+                { m: 30, l: '30m' },
+                { m: 60, l: '1h' },
+                { m: 120, l: '2h' },
+                { m: 0, l: '∞' },
+              ].map((p) => (
+                <button
+                  key={p.m}
+                  type="button"
+                  className="win-pill-btn"
+                  onClick={() =>
+                    invoke<FeedState>('start_feed_mode', { minutes: p.m })
+                      .then(() => setNotice('Left-click desktop to place Food Bowl (Esc to cancel)'))
+                      .catch((e) => setNotice(String(e)))
+                  }
+                >
+                  {p.l}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="win-pill-btn"
+                onClick={() =>
+                  invoke('stop_feed_mode')
+                    .then(() => setNotice('Feed / keep-awake stopped'))
+                    .catch((e) => setNotice(String(e)))
+                }
+              >
+                Stop
+              </button>
+            </div>
+            <ToggleRow
               label="Typing Rhythm (Bongo Tap)"
               desc="Taps paws to your typing rhythm (zero keylogging)"
               checked={settings.typingRhythm}
@@ -861,7 +990,7 @@ export const SettingsApp: React.FC = () => {
                   <code>.ani</code> shell fallback, desktop toys, and custom audio.
                 </p>
               </div>
-              <span className="win-ver-badge">v1.3.1 · MIT</span>
+              <span className="win-ver-badge">v1.4.0 · MIT</span>
             </div>
             <div className="win-about-meta">
               <span>

@@ -1,4 +1,5 @@
 mod audio_meter;
+mod keep_awake;
 mod settings;
 mod updater;
 mod win_input;
@@ -17,6 +18,7 @@ use tauri::{
 
 struct AppState {
     settings: Mutex<CatSettings>,
+    scale_factor: Mutex<f64>,
 }
 
 const MAX_SFX_BYTES: usize = 2_000_000;
@@ -30,6 +32,7 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
         s.auto_hide_fullscreen,
     );
     win_input::set_companion_flags(s.typing_rhythm, s.window_perch, s.music_bounce);
+    win_input::set_compact_overlay(s.compact_overlay);
     let _ = app.emit("settings-changed", s.clone());
     if let Some(overlay) = app.get_webview_window("overlay") {
         if s.enabled {
@@ -288,7 +291,43 @@ fn open_release_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_overlay_rect(state: State<'_, AppState>, x: f64, y: f64, width: f64, height: f64) {
+    let sf = state.scale_factor.lock().map(|g| *g).unwrap_or(1.0);
+    win_input::apply_overlay_rect(x, y, width, height, sf);
+}
+
+#[tauri::command]
+fn start_feed_mode(app: AppHandle, minutes: u32) -> keep_awake::FeedState {
+    let st = keep_awake::start(minutes);
+    win_input::set_bowl_placing(true);
+    let _ = app.emit("feed-state", st.clone());
+    let _ = app.emit_to("overlay", "bowl-place-mode", true);
+    st
+}
+
+#[tauri::command]
+fn stop_feed_mode(app: AppHandle) -> keep_awake::FeedState {
+    win_input::set_bowl_placing(false);
+    let st = keep_awake::stop();
+    let _ = app.emit("feed-state", st.clone());
+    let _ = app.emit_to("overlay", "bowl-place-mode", false);
+    st
+}
+
+#[tauri::command]
+fn get_feed_state() -> keep_awake::FeedState {
+    keep_awake::state()
+}
+
+#[tauri::command]
+fn set_bowl_placing(app: AppHandle, active: bool) {
+    win_input::set_bowl_placing(active);
+    let _ = app.emit_to("overlay", "bowl-place-mode", active);
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
+    keep_awake::stop();
     win_input::stop();
     win_input::restore_os_cursor();
     app.exit(0);
@@ -320,6 +359,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             settings: Mutex::new(initial.clone()),
+            scale_factor: Mutex::new(1.0),
         })
         .on_window_event(|window, event| {
             if window.label() == "settings" {
@@ -344,6 +384,9 @@ pub fn run() {
                 win_input::set_overlay_origin(bounds.x, bounds.y);
                 if let Ok(sf) = overlay.scale_factor() {
                     scale_factor = sf;
+                    if let Ok(mut g) = app.state::<AppState>().scale_factor.lock() {
+                        *g = sf;
+                    }
                 }
                 let _ = overlay.set_always_on_top(true);
                 let _ = overlay.set_skip_taskbar(true);
@@ -363,6 +406,7 @@ pub fn run() {
                 initial.auto_hide_fullscreen,
             );
             win_input::set_companion_flags(initial.typing_rhythm, initial.window_perch, initial.music_bounce);
+            win_input::set_compact_overlay(initial.compact_overlay);
 
             // System Tray with size presets & desktop toy toggles
             let open_settings_item = MenuItem::with_id(app, "open_settings", "Settings... (Ctrl+Alt+K)", true, None::<&str>)?;
@@ -377,15 +421,36 @@ pub fn run() {
 
             let toy_none = MenuItem::with_id(app, "toy_none", "Off", true, None::<&str>)?;
             let toy_yarn = MenuItem::with_id(app, "toy_yarn", "Yarn Ball", true, None::<&str>)?;
-            let toy_mouse = MenuItem::with_id(app, "toy_mouse", "Tiny Mouse", true, None::<&str>)?;
-            let toy_menu = Submenu::with_items(app, "Desktop Toy", true, &[&toy_none, &toy_yarn, &toy_mouse])?;
+            let toy_mouse = MenuItem::with_id(app, "toy_mouse", "Wind-up Mouse", true, None::<&str>)?;
+            let toy_feather = MenuItem::with_id(app, "toy_feather", "Feather Wand", true, None::<&str>)?;
+            let toy_fish = MenuItem::with_id(app, "toy_fish", "Plush Fish", true, None::<&str>)?;
+            let toy_surprise = MenuItem::with_id(app, "toy_surprise", "Surprise", true, None::<&str>)?;
+            let toy_menu = Submenu::with_items(
+                app,
+                "Desktop Toy",
+                true,
+                &[&toy_none, &toy_yarn, &toy_mouse, &toy_feather, &toy_fish, &toy_surprise],
+            )?;
+
+            let feed_15 = MenuItem::with_id(app, "feed_15", "15 minutes", true, None::<&str>)?;
+            let feed_30 = MenuItem::with_id(app, "feed_30", "30 minutes", true, None::<&str>)?;
+            let feed_60 = MenuItem::with_id(app, "feed_60", "1 hour", true, None::<&str>)?;
+            let feed_120 = MenuItem::with_id(app, "feed_120", "2 hours", true, None::<&str>)?;
+            let feed_inf = MenuItem::with_id(app, "feed_inf", "Unlimited", true, None::<&str>)?;
+            let feed_stop = MenuItem::with_id(app, "feed_stop", "Stop Feeding", true, None::<&str>)?;
+            let feed_menu = Submenu::with_items(
+                app,
+                "Feed (Keep Awake)",
+                true,
+                &[&feed_15, &feed_30, &feed_60, &feed_120, &feed_inf, &feed_stop],
+            )?;
 
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 app,
-                &[&open_settings_item, &check_update_item, &toggle_item, &size_menu, &toy_menu, &bones_item, &sep, &quit_item],
+                &[&open_settings_item, &check_update_item, &toggle_item, &size_menu, &toy_menu, &feed_menu, &bones_item, &sep, &quit_item],
             )?;
 
             let toggle_ref = toggle_item.clone();
@@ -451,7 +516,30 @@ pub fn run() {
                         "toy_none" => apply_change(&|g| g.toy_mode = "none".to_string()),
                         "toy_yarn" => apply_change(&|g| g.toy_mode = "yarn".to_string()),
                         "toy_mouse" => apply_change(&|g| g.toy_mode = "mouse".to_string()),
+                        "toy_feather" => apply_change(&|g| g.toy_mode = "feather".to_string()),
+                        "toy_fish" => apply_change(&|g| g.toy_mode = "fish".to_string()),
+                        "toy_surprise" => apply_change(&|g| g.toy_mode = "surprise".to_string()),
+                        "feed_15" | "feed_30" | "feed_60" | "feed_120" | "feed_inf" => {
+                            let mins = match event.id().as_ref() {
+                                "feed_15" => 15,
+                                "feed_30" => 30,
+                                "feed_60" => 60,
+                                "feed_120" => 120,
+                                _ => 0,
+                            };
+                            let st = keep_awake::start(mins);
+                            win_input::set_bowl_placing(true);
+                            let _ = app.emit("feed-state", st);
+                            let _ = app.emit_to("overlay", "bowl-place-mode", true);
+                        }
+                        "feed_stop" => {
+                            win_input::set_bowl_placing(false);
+                            let st = keep_awake::stop();
+                            let _ = app.emit("feed-state", st);
+                            let _ = app.emit_to("overlay", "bowl-place-mode", false);
+                        }
                         "quit" => {
+                            keep_awake::stop();
                             win_input::stop();
                             win_input::restore_os_cursor();
                             app.exit(0);
@@ -552,12 +640,18 @@ pub fn run() {
             check_for_updates,
             install_update,
             open_release_url,
+            set_overlay_rect,
+            start_feed_mode,
+            stop_feed_mode,
+            get_feed_state,
+            set_bowl_placing,
             quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KittyCursor")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
+                keep_awake::stop();
                 win_input::stop();
                 win_input::restore_os_cursor();
             }

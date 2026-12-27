@@ -40,6 +40,7 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
       uBlush: { value: new THREE.Color(p.blush) },
       uMouth: { value: new THREE.Color(p.mouth) },
       uStripeStrength: { value: p.showStripes },
+      uPointMask: { value: p.pointMask ?? 0.0 },
       uLightDir: { value: new THREE.Vector3(-0.3, 0.9, 0.45).normalize() },
     },
     vertexShader: /* glsl */ `
@@ -68,6 +69,7 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
       uniform vec3 uBlush;
       uniform vec3 uMouth;
       uniform float uStripeStrength;
+      uniform float uPointMask;
       uniform vec3 uLightDir;
       varying vec3 vViewNormal;
       varying vec3 vRestPos;
@@ -132,6 +134,17 @@ export function createAnimeCatMaterial(settings: CatSettings): THREE.ShaderMater
         float legZone = smoothstep(0.04, 0.08, p.y) * (1.0 - smoothstep(0.20, 0.24, p.y)) * smoothstep(0.05, 0.14, p.z);
         float sLeg = max(crispBand(p.y, 0.11, 0.014), crispBand(p.y, 0.175, 0.014));
         col = mix(col, uStripe, clamp(legZone * sLeg * smoothstep(0.06, 0.10, abs(p.x)) * uStripeStrength, 0.0, 1.0));
+
+        // Siamese seal-point fade (dark ears, muzzle mask, paws & tail tip; 0.0 for other coats)
+        if (uPointMask > 0.01) {
+          float earPt = smoothstep(0.70, 0.88, p.y) * smoothstep(0.08, 0.14, abs(p.x));
+          vec2 mp = vec2(p.x / 0.19, (p.y - 0.54) / 0.15);
+          float facePt = (1.0 - smoothstep(0.60, 1.08, length(mp))) * smoothstep(0.22, 0.36, p.z);
+          float pawPt = 1.0 - smoothstep(0.09, 0.21, p.y);
+          float tailPt = smoothstep(0.30, 0.46, -p.z) * smoothstep(0.42, 0.78, p.y);
+          float ptMix = clamp(max(max(earPt, facePt * 0.94), max(pawPt, tailPt)), 0.0, 1.0) * uPointMask;
+          col = mix(col, uStripe, ptMix);
+        }
 
         vec2 ep = vec2((abs(p.x) - 0.165) / 0.046, (p.y - 0.822) / 0.095);
         float earD = length(vec2(ep.x * (1.0 + max(0.0, ep.y) * 0.65), ep.y)) - 0.86;

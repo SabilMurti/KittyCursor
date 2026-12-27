@@ -63,7 +63,7 @@ Built directly from `KittyCursor`'s shared [`CatCursorStage`](src/components/Cat
 
 ## Installation (Windows)
 
-1. Download **`KittyCursor_1.3.1_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
+1. Download **`KittyCursor_1.4.0_x64-setup.exe`** from [Releases](https://github.com/SabilMurti/KittyCursor/releases/latest).
 2. Verify the SHA-256 checksum listed in the release notes if desired.
 3. Run the installer. (Since this is an independent open-source build without a paid EV code-signing certificate, Windows SmartScreen may show *"Unknown publisher"* — click **More info → Run anyway** only if you downloaded from this repository or built it yourself.)
 4. Click the **KittyCursor** tray icon (or press `Ctrl+Alt+K`) to open Settings.
@@ -134,6 +134,16 @@ npx tauri build
 └── .github/workflows/pages.yml        # Automated GitHub Pages deployment
 ```
 
+## v1.4.0 Highlights
+- **Hybrid Procedural 2D Canvas Engine (Default, Zero WebGL):** `overlay.js` shrunk **91%** (`694 kB` → `48 kB` / `16 kB` gzip) with Three.js lazy-loaded strictly when switching to **3D Cat**.
+- **12 Clean-Room Animal Species:** `Cat`, `Fox`, `Bunny`, `Puppy`, `Bear`, `Shiba`, `Red Panda`, `Hamster`, `Duck`, `Frog`, `Penguin`, and `Capybara` (with orange yuzu!), plus species-specific gaits (hops, leaps, waddles, penguin belly-slide).
+- **New Cat Coats (2D & 3D):** **Siamese** (seal-point shader mask & blue eyes) and **Silver Tabby**.
+- **New Cute Animations:** `Groom`, `Loaf`, `Knead`, `Tail Chase`, `Scratch Ear`, `Stalk & Pounce` (laser wiggle), and `Eat`.
+- **Full Toy Suite & Keep-Awake Food Bowl:** `Yarn` (Verlet string physics), `Wind-up Mouse` (flee AI), `Feather Wand`, `Plush Fish`, `Random`, and **Food Bowl** powered by Win32 `SetThreadExecutionState` (zero fake mouse moves, timers `15m | 30m | 1h | 2h | ∞`).
+- **Multi-Pet Companions (`0–2`):** Mini clones or mixed species following in formation and waiting around the Food Bowl.
+- **Compact Dynamic Overlay Window:** Single `~280×280px` window tracks the active bounding box instead of covering the entire monitor.
+- **Quick-Win Win32 Guards:** `Ctrl+Scroll` zoom guard, mouse side-button ignore, and `60ms` right-click debounce.
+
 ## Inspiration & Ethics
 
-KittyCursor is an independent, clean-room open-source project inspired by interactive desktop sticker-cat cursor concepts. All source code, Rust Win32 integration, GLSL shaders, procedural animation logic, 3D accessories, Web Audio synthesizer, UI, icons, and bundled 3D model were created from scratch and are released under the [MIT License](LICENSE). No proprietary code, binaries, branding, or assets were copied from any third-party commercial application.
+KittyCursor is an independent, clean-room open-source project inspired by interactive desktop sticker-pet cursor concepts and engineering patterns from permissively licensed open-source projects (`SpaceX-Vision/CatCursor` MIT, `Nemo-TuTu/CatCursor-Native` MIT, `enorsona/cat-cursor` MIT, `zmf678/cat-cursor-win` MIT, and `ozanenginoglu/catsor` Apache-2.0). All source code, Rust Win32 integration, GLSL shaders, procedural 2D/3D engines, toys, Web Audio synthesizer, UI, icons, and bundled 3D models were created from scratch under the [MIT License](LICENSE). No proprietary code, binaries, branding, or unlicensed assets were copied.

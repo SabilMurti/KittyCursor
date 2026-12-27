@@ -1,11 +1,49 @@
-export type FurTheme = 'orange' | 'black' | 'cream' | 'calico' | 'gray' | 'white' | 'custom';
+export type FurTheme =
+  | 'orange'
+  | 'black'
+  | 'cream'
+  | 'calico'
+  | 'siamese'
+  | 'silver_tabby'
+  | 'gray'
+  | 'white'
+  | 'custom';
+export type SpeciesId =
+  | 'cat'
+  | 'fox'
+  | 'bunny'
+  | 'puppy'
+  | 'bear'
+  | 'shiba'
+  | 'red_panda'
+  | 'hamster'
+  | 'duck'
+  | 'frog'
+  | 'penguin'
+  | 'capybara';
+export type RendererMode = 'sprite2d' | '3d';
+export type CompanionMode = 'mini' | 'mixed';
 export type FxStyle = 'minimal' | 'soft' | 'off';
 export type AccessoryType = 'none' | 'bow' | 'hat' | 'glasses' | 'collar';
 export type OutlineStyle = 'normal' | 'thin' | 'none';
-export type ToyMode = 'none' | 'yarn' | 'mouse';
+export type ToyMode = 'none' | 'yarn' | 'mouse' | 'feather' | 'fish' | 'surprise';
 export type ShellCursorMode = 'cat' | 'os' | 'off';
 export type GpuMode = 'auto' | 'high' | 'eco';
 export type FurStyle = 'smooth' | 'fluffy' | 'plush';
+
+export interface FeedState {
+  active: boolean;
+  durationMins: number;
+  endsAtMs: number;
+  remainingSecs: number;
+}
+
+export interface OverlayRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface CatSettings {
   enabled: boolean;
@@ -25,9 +63,15 @@ export interface CatSettings {
   customFurHex: string;     // #RRGGBB
   customStripeHex: string;  // #RRGGBB
   furStyle: FurStyle;
+  rendererMode: RendererMode;
+  species: SpeciesId;
   accessory: AccessoryType;
   outlineStyle: OutlineStyle;
   toyMode: ToyMode;
+  laserPounce: boolean;
+  companionCount: number;   // 0 .. 2
+  companionMode: CompanionMode;
+  compactOverlay: boolean;
   typingRhythm: boolean;
   windowPerch: boolean;
   musicBounce: boolean;
@@ -80,9 +124,15 @@ export const DEFAULT_SETTINGS: CatSettings = {
   customFurHex: '#ee8e35',
   customStripeHex: '#c55f14',
   furStyle: 'fluffy',
+  rendererMode: 'sprite2d',
+  species: 'cat',
   accessory: 'none',
   outlineStyle: 'normal',
   toyMode: 'none',
+  laserPounce: true,
+  companionCount: 0,
+  companionMode: 'mini',
+  compactOverlay: true,
   typingRhythm: true,
   windowPerch: true,
   musicBounce: false,
@@ -116,6 +166,7 @@ export interface FurPalette {
   nose: string;
   outline: string;
   showStripes: number;
+  pointMask?: number; // 1.0 enables Siamese seal-point dark mask/ears/paws/tail tip
   swatch: string;
 }
 
@@ -183,6 +234,39 @@ export const FUR_PALETTES: Record<Exclude<FurTheme, 'custom'>, FurPalette> = {
     outline: '#fbf5e9',
     showStripes: 1.0,
     swatch: 'linear-gradient(135deg, #f9f3e8 35%, #df7b2c 35% 70%, #2c2420 70%)',
+  },
+  siamese: {
+    label: 'Siamese',
+    fur: '#f2e6d0',
+    shade: '#e2d2b5',
+    stripe: '#4f3629',
+    cream: '#fbf5e9',
+    innerEar: '#a37c6d',
+    blush: '#eb9e9a',
+    mouth: '#3d2418',
+    eyeRing: '#5caee8',
+    pupil: '#152236',
+    nose: '#6c493a',
+    outline: '#fbf5e9',
+    showStripes: 0.0,
+    pointMask: 1.0,
+    swatch: 'linear-gradient(135deg, #f2e6d0 55%, #4f3629 55%)',
+  },
+  silver_tabby: {
+    label: 'Silver',
+    fur: '#d2d8e0',
+    shade: '#bcc4cf',
+    stripe: '#4b535f',
+    cream: '#f3f5f8',
+    innerEar: '#daa6b0',
+    blush: '#eca0aa',
+    mouth: '#2a3038',
+    eyeRing: '#92cc9c',
+    pupil: '#161b22',
+    nose: '#e6949e',
+    outline: '#fbf5e9',
+    showStripes: 1.0,
+    swatch: 'linear-gradient(135deg, #d2d8e0 55%, #4b535f 55%)',
   },
   gray: {
     label: 'Gray',
@@ -268,3 +352,4 @@ export const EVT_WHEEL_UP = 1 << 5;
 export const EVT_DBLCLICK = 1 << 6;
 export const EVT_VOLUME = 1 << 7;
 export const EVT_TYPE_TAP = 1 << 8;
+export const EVT_CANCEL = 1 << 9;
