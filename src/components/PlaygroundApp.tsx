@@ -87,6 +87,7 @@ export const PlaygroundApp: React.FC = () => {
   const stageRef = useRef<CatCursorStageHandle>(null);
   const playerRef = useRef<LofiBeatPlayer | null>(null);
   const fileDragRef = useRef<{ active: boolean; ox: number; oy: number }>({ active: false, ox: 0, oy: 0 });
+  const lastMouseRef = useRef<{ x: number; y: number }>({ x: 640, y: 380 });
 
   const [settings, setSettings] = useState<CatSettings>({
     ...DEFAULT_SETTINGS,
@@ -166,6 +167,7 @@ export const PlaygroundApp: React.FC = () => {
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
+      lastMouseRef.current = { x: e.clientX, y: e.clientY };
       stageRef.current?.handleInput(e.clientX, e.clientY, 0);
       if (fileDragRef.current.active) {
         const nx = Math.max(12, Math.min(window.innerWidth - 130, e.clientX - fileDragRef.current.ox));
@@ -201,7 +203,7 @@ export const PlaygroundApp: React.FC = () => {
       stageRef.current?.handleInput(e.clientX, e.clientY, e.deltaY >= 0 ? EVT_WHEEL_DOWN : EVT_WHEEL_UP);
     };
     const onKey = () => {
-      stageRef.current?.handleInput(window.innerWidth * 0.5, window.innerHeight * 0.5, EVT_TYPE_TAP);
+      stageRef.current?.handleInput(lastMouseRef.current.x, lastMouseRef.current.y, EVT_TYPE_TAP);
     };
     const onCtx = (e: MouseEvent) => {
       if (!(e.target as HTMLElement)?.closest('button, input, textarea, a, .pg-panel, .pg-widget')) e.preventDefault();
