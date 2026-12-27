@@ -1,5 +1,6 @@
 mod audio_meter;
 mod keep_awake;
+mod native_sfx;
 mod settings;
 mod updater;
 mod win_input;
@@ -33,6 +34,7 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
     );
     win_input::set_companion_flags(s.typing_rhythm, &s.typing_mode, s.window_perch, s.music_bounce);
     win_input::set_compact_overlay(s.compact_overlay);
+    native_sfx::configure(s.sfx_enabled, s.sfx_volume);
     let _ = app.emit("settings-changed", s.clone());
     if let Some(overlay) = app.get_webview_window("overlay") {
         if s.enabled {
@@ -207,9 +209,15 @@ fn save_custom_sfx(
         let _ = save_settings(&g);
         g.clone()
     };
+    native_sfx::set_custom_bytes(&kind, Some(bytes));
     let _ = app.emit("sfx-changed", kind);
     broadcast_settings(&app, &next);
     Ok(next)
+}
+
+#[tauri::command]
+fn play_sfx(kind: String) -> Result<(), String> {
+    native_sfx::play(&kind)
 }
 
 #[tauri::command]
@@ -258,6 +266,7 @@ fn clear_custom_sfx(
         let _ = save_settings(&g);
         g.clone()
     };
+    native_sfx::set_custom_bytes(&kind, None);
     let _ = app.emit("sfx-changed", kind);
     broadcast_settings(&app, &next);
     Ok(next)
@@ -280,6 +289,7 @@ async fn install_update(app: AppHandle, url: String, sha256: String) -> Result<(
         .await
         .map_err(|e| format!("Install task error: {e}"))??;
     win_input::stop();
+    native_sfx::stop();
     win_input::restore_os_cursor();
     app.exit(0);
     Ok(())
@@ -342,6 +352,7 @@ fn set_bowl_placing(app: AppHandle, active: bool) {
 fn quit_app(app: AppHandle) {
     keep_awake::stop();
     win_input::stop();
+    native_sfx::stop();
     win_input::restore_os_cursor();
     app.exit(0);
 }
@@ -434,6 +445,9 @@ pub fn run() {
             );
             win_input::set_companion_flags(initial.typing_rhythm, &initial.typing_mode, initial.window_perch, initial.music_bounce);
             win_input::set_compact_overlay(initial.compact_overlay);
+            native_sfx::start();
+            native_sfx::configure(initial.sfx_enabled, initial.sfx_volume);
+            native_sfx::load_custom_from_disk();
 
             // System Tray with size presets & desktop toy toggles
             let open_settings_item = MenuItem::with_id(app, "open_settings", "Settings... (Ctrl+Alt+K)", true, None::<&str>)?;
@@ -568,6 +582,7 @@ pub fn run() {
                         "quit" => {
                             keep_awake::stop();
                             win_input::stop();
+                            native_sfx::stop();
                             win_input::restore_os_cursor();
                             app.exit(0);
                         }
@@ -664,6 +679,7 @@ pub fn run() {
             save_custom_sfx,
             load_custom_sfx,
             clear_custom_sfx,
+            play_sfx,
             check_for_updates,
             install_update,
             open_release_url,
@@ -686,6 +702,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 keep_awake::stop();
                 win_input::stop();
+                native_sfx::stop();
                 win_input::restore_os_cursor();
             }
         });

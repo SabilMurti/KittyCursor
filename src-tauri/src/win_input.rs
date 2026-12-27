@@ -189,6 +189,7 @@ mod imp {
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
     const VK_CONTROL: i32 = 0x11;
     const VK_MENU: i32 = 0x12;
     const VK_LWIN: i32 = 0x5B;
@@ -213,6 +214,12 @@ mod imp {
         data2: 0xd9d0,
         data3: 0x452a,
         data4: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee],
+    };
+    const IID_IUI_AUTOMATION2: Guid = Guid {
+        data1: 0x34723aff,
+        data2: 0x0c9d,
+        data3: 0x49d0,
+        data4: [0x98, 0x96, 0x7a, 0xb5, 0x2d, 0xf8, 0xcd, 0x8a],
     };
     const IID_IUI_AUTOMATION_VALUE_PATTERN: Guid = Guid {
         data1: 0xa94cd8b1,
@@ -311,6 +318,21 @@ mod imp {
     static WINDOW_PERCH_ON: AtomicBool = AtomicBool::new(true);
     static MUSIC_BOUNCE_ON: AtomicBool = AtomicBool::new(false);
     static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    static WORKER_THREADS: std::sync::Mutex<Vec<thread::Thread>> = std::sync::Mutex::new(Vec::new());
+
+    fn register_worker_thread(t: thread::Thread) {
+        if let Ok(mut g) = WORKER_THREADS.lock() {
+            g.push(t);
+        }
+    }
+
+    fn wake_and_clear_workers() {
+        if let Ok(mut g) = WORKER_THREADS.lock() {
+            for t in g.drain(..) {
+                t.unpark();
+            }
+        }
+    }
 
     const CURSOR_ANI_ORANGE: &[u8] = include_bytes!("../cursors/orange.ani");
     const CURSOR_ANI_BLACK: &[u8] = include_bytes!("../cursors/black.ani");
@@ -413,7 +435,7 @@ mod imp {
                 cy,
                 pw,
                 ph,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
         }
     }
@@ -429,7 +451,7 @@ mod imp {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                 );
             }
         }
@@ -746,6 +768,23 @@ mod imp {
                 );
                 if hr < 0 {
                     ptr = std::ptr::null_mut();
+                } else if !ptr.is_null() {
+                    // Enforce strict 200ms connection/transaction timeouts via IUIAutomation2
+                    // so a busy Explorer/app UI thread never stalls UIA probes.
+                    let vtbl = *(ptr as *const *const *const c_void);
+                    let qi: extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
+                        std::mem::transmute(*vtbl.add(0));
+                    let mut uia2: *mut c_void = std::ptr::null_mut();
+                    if qi(ptr, &IID_IUI_AUTOMATION2, &mut uia2) >= 0 && !uia2.is_null() {
+                        let vtbl2 = *(uia2 as *const *const *const c_void);
+                        let put_conn: extern "system" fn(*mut c_void, u32) -> i32 =
+                            std::mem::transmute(*vtbl2.add(61));
+                        let put_tx: extern "system" fn(*mut c_void, u32) -> i32 =
+                            std::mem::transmute(*vtbl2.add(63));
+                        let _ = put_conn(uia2, 200);
+                        let _ = put_tx(uia2, 200);
+                        Self::com_release(uia2);
+                    }
                 }
                 Self { ptr, com_inited }
             }
@@ -1031,7 +1070,91 @@ mod imp {
             })
             .ok();
 
-        // Thread 2: 60Hz emitter + topmost guard + shell/fullscreen cursor safety + dynamic multi-monitor resize
+        // Thread 2a: Isolated UIA text-input probe (NEVER blocks cat-cursor-emitter when Explorer loads!)
+        let uia_thread: Option<thread::Thread> = thread::Builder::new()
+            .name("cat-uia-probe".into())
+            .spawn(move || {
+                let mut uia_probe: Option<UiaProbe> = None;
+                while RUNNING.load(Ordering::Relaxed) {
+                    let active = TYPING_RHYTHM_ON.load(Ordering::Relaxed)
+                        && TYPING_MODE.load(Ordering::Relaxed) == 1
+                        && !FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
+                    if active {
+                        if uia_probe.is_none() {
+                            uia_probe = Some(UiaProbe::new());
+                        }
+                        if let Some(p) = uia_probe.as_ref() {
+                            FOCUSED_IS_TEXT_INPUT.store(p.is_focused_text_input(), Ordering::Relaxed);
+                        }
+                        thread::park_timeout(Duration::from_millis(120));
+                    } else {
+                        if uia_probe.is_some() {
+                            uia_probe = None;
+                            FOCUSED_IS_TEXT_INPUT.store(false, Ordering::Relaxed);
+                        }
+                        thread::park_timeout(Duration::from_millis(250));
+                    }
+                }
+            })
+            .ok()
+            .map(|jh| {
+                let t = jh.thread().clone();
+                register_worker_thread(t.clone());
+                t
+            });
+
+        // Thread 2b: Isolated Core Audio peak meter (NEVER blocks cat-cursor-emitter on audio hot-swap!)
+        let audio_app = app.clone();
+        if let Ok(jh) = thread::Builder::new()
+            .name("cat-audio-meter".into())
+            .spawn(move || {
+                let mut peak_meter: Option<crate::audio_meter::PeakMeter> = None;
+                let mut last_peak: f32 = 0.0;
+                let mut audio_ticks: u32 = 0;
+                while RUNNING.load(Ordering::Relaxed) {
+                    let active = !FULLSCREEN_ACTIVE.load(Ordering::Relaxed)
+                        && MUSIC_BOUNCE_ON.load(Ordering::Relaxed);
+                    if active {
+                        // Refresh device list periodically (~5s) to catch Voicemeeter / headset hot-swaps
+                        if peak_meter.is_none() || audio_ticks % 80 == 0 {
+                            peak_meter = crate::audio_meter::PeakMeter::open().ok();
+                        }
+                        if let Some(m) = peak_meter.as_ref() {
+                            match m.peak() {
+                                Ok(p) => {
+                                    if (p - last_peak).abs() > 0.02
+                                        || (p < 0.01 && last_peak >= 0.01)
+                                        || (p > 0.01 && audio_ticks % 4 == 0)
+                                    {
+                                        last_peak = p;
+                                        let _ = audio_app.emit_to("overlay", "audio-peak", p);
+                                    }
+                                }
+                                Err(_) => {
+                                    peak_meter = None;
+                                }
+                            }
+                        }
+                        audio_ticks = audio_ticks.wrapping_add(1);
+                        thread::park_timeout(Duration::from_millis(64));
+                    } else {
+                        if peak_meter.is_some() {
+                            peak_meter = None;
+                        }
+                        if last_peak > 0.0 {
+                            last_peak = 0.0;
+                            let _ = audio_app.emit_to("overlay", "audio-peak", 0.0_f32);
+                        }
+                        audio_ticks = 0;
+                        thread::park_timeout(Duration::from_millis(250));
+                    }
+                }
+            })
+        {
+            register_worker_thread(jh.thread().clone());
+        }
+
+        // Thread 3: Pure non-blocking 60Hz cursor emitter + async topmost guard + shell/fullscreen safety
         let mut cur_sf = if scale_factor > 0.1 { scale_factor } else { 1.0 };
         thread::Builder::new()
             .name("cat-cursor-emitter".into())
@@ -1039,9 +1162,6 @@ mod imp {
                 let mut last_x = i32::MIN;
                 let mut last_y = i32::MIN;
                 let mut last_bounds = overlay_bounds();
-                let mut peak_meter: Option<crate::audio_meter::PeakMeter> = None;
-                let mut uia_probe: Option<UiaProbe> = None;
-                let mut last_peak: f32 = 0.0;
                 let mut ticks: u32 = 0;
 
                 while RUNNING.load(Ordering::Relaxed) {
@@ -1049,8 +1169,7 @@ mod imp {
                     let y = CURSOR_Y.load(Ordering::Relaxed);
                     let events = EVENT_FLAGS.swap(0, Ordering::Relaxed);
 
-                    // Always re-assert HWND_TOPMOST on clicks (beats right-click menus & taskbar!)
-                    // and calmly every ~200ms so the pet never ducks behind Shell_TrayWnd or edges.
+                    // Always re-assert HWND_TOPMOST asynchronously on clicks & calmly every ~200ms
                     let fs_hidden = FULLSCREEN_ACTIVE.load(Ordering::Relaxed);
                     let cur_swap = ACTIVE_SWAP_STATE.load(Ordering::Relaxed);
                     if !fs_hidden && cur_swap == 0 {
@@ -1059,19 +1178,14 @@ mod imp {
                         }
                     }
 
-                    // Refresh focused text-input state off-hook when Text Input Only mode is enabled
-                    if TYPING_RHYTHM_ON.load(Ordering::Relaxed) && TYPING_MODE.load(Ordering::Relaxed) == 1 {
-                        if ticks % 8 == 0 || (events & EVT_LEFT_DOWN) != 0 {
-                            if uia_probe.is_none() {
-                                uia_probe = Some(UiaProbe::new());
-                            }
-                            if let Some(p) = uia_probe.as_ref() {
-                                FOCUSED_IS_TEXT_INPUT.store(p.is_focused_text_input(), Ordering::Relaxed);
-                            }
+                    // Wake isolated UIA worker immediately on click (zero blocking on this thread!)
+                    if (events & EVT_LEFT_DOWN) != 0
+                        && TYPING_RHYTHM_ON.load(Ordering::Relaxed)
+                        && TYPING_MODE.load(Ordering::Relaxed) == 1
+                    {
+                        if let Some(t) = uia_thread.as_ref() {
+                            t.unpark();
                         }
-                    } else if uia_probe.is_some() {
-                        uia_probe = None;
-                        FOCUSED_IS_TEXT_INPUT.store(false, Ordering::Relaxed);
                     }
 
                     // Poll Windows shell overlays (~64ms) & fullscreen game/video (~256ms)
@@ -1098,36 +1212,6 @@ mod imp {
                                     None
                                 };
                                 let _ = app.emit_to("overlay", "perch-target", target);
-                            }
-                        }
-
-                        // Optional privacy-safe audio peak meter (reads MAX peak across ALL active render endpoints!)
-                        if !is_fs && MUSIC_BOUNCE_ON.load(Ordering::Relaxed) {
-                            // Refresh device list periodically (~5s) to catch Voicemeeter / headset hot-swaps
-                            if peak_meter.is_none() || ticks % 320 == 0 {
-                                peak_meter = crate::audio_meter::PeakMeter::open().ok();
-                            }
-                            if let Some(m) = peak_meter.as_ref() {
-                                match m.peak() {
-                                    Ok(p) => {
-                                        if (p - last_peak).abs() > 0.02
-                                            || (p < 0.01 && last_peak >= 0.01)
-                                            || (p > 0.01 && ticks % 16 == 0)
-                                        {
-                                            last_peak = p;
-                                            let _ = app.emit_to("overlay", "audio-peak", p);
-                                        }
-                                    }
-                                    Err(_) => {
-                                        peak_meter = None;
-                                    }
-                                }
-                            }
-                        } else if peak_meter.is_some() {
-                            peak_meter = None;
-                            if last_peak > 0.0 {
-                                last_peak = 0.0;
-                                let _ = app.emit_to("overlay", "audio-peak", 0.0_f32);
                             }
                         }
 
@@ -1203,6 +1287,7 @@ mod imp {
 
     pub fn stop() {
         RUNNING.store(false, Ordering::SeqCst);
+        wake_and_clear_workers();
         restore_os_cursor();
         let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
         if tid != 0 {

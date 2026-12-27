@@ -3,6 +3,14 @@
 All notable changes to **KittyCursor** are documented in this file.
 Releases and Windows installers are available on [GitHub Releases](https://github.com/SabilMurti/KittyCursor/releases).
 
+## [2.5.0] — 2026-12-28
+
+### Fixed
+- **Zero File Explorer Freeze:** Isolated cross-process `UiaProbe` (`GetGUIThreadInfo` + `IUIAutomation::GetFocusedElement` with strict 200ms `IUIAutomation2` connection/transaction timeouts) and `PeakMeter` onto dedicated background worker threads, and switched `SetWindowPos` calls to `SWP_ASYNCWINDOWPOS` so opening heavy folders in File Explorer never stalls the 60 Hz cursor emitter.
+
+### Added
+- **Native Rust Audio Engine (`KittyCursor` in Volume Mixer):** Moved desktop SFX synthesis and custom WAV/MP3/OGG/M4A playback from WebView2 `AudioContext` to a native Rust WASAPI mixer (`rodio 0.23` inside `kitty-cursor.exe`). Windows 11 Volume Mixer now natively displays **`KittyCursor`** with the app icon instead of `Microsoft Edge WebView2`, and the audio stream opens lazily only when SFX is enabled (zero WebView2 Audio Utility overhead on desktop). Web Playground continues to use Web Audio seamlessly.
+
 ## [2.4.2] — 2026-12-27
 
 ### Improved

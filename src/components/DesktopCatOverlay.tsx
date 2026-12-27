@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CatAnimState } from '../scene/catCursorRig';
@@ -10,29 +10,25 @@ import {
   type PerchTarget,
   type WinCursorSnapshot,
 } from '../types';
-import { catSfx } from '../utils/catSfx';
-import { CatCursorStage, type CatCursorStageHandle } from './CatCursorStage';
+import { CatCursorStage, type CatCursorStageHandle, type SfxKind } from './CatCursorStage';
 
 /**
  * Full-3D Desktop Overlay adapter feeding global WH_MOUSE_LL / WH_KEYBOARD_LL /
  * fullscreen / keep-awake / audio-peak events into CatCursorStage.
+ * All desktop SFX route directly to native Rust (WASAPI via rodio) inside
+ * `kitty-cursor.exe` so Windows Volume Mixer displays `KittyCursor` cleanly.
  */
 export const DesktopCatOverlay: React.FC = () => {
   const stageRef = useRef<CatCursorStageHandle>(null);
   const [settings, setSettings] = useState<CatSettings>(DEFAULT_SETTINGS);
 
+  const playNativeSfx = useCallback((kind: SfxKind) => {
+    invoke('play_sfx', { kind }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     const unlistenFns: Array<() => void> = [];
-
-    const syncCustomSfx = (kind: 'meow' | 'purr') => {
-      invoke<number[] | null>('load_custom_sfx', { kind })
-        .then((arr) => {
-          if (disposed) return;
-          catSfx.setCustomBuffer(kind, arr && arr.length > 0 ? new Uint8Array(arr) : null);
-        })
-        .catch((err) => console.error(`[DesktopCatOverlay] load_custom_sfx(${kind}) failed:`, err));
-    };
 
     const syncDisplayBounds = () => {
       invoke<OverlayRect>('get_overlay_bounds')
@@ -65,18 +61,12 @@ export const DesktopCatOverlay: React.FC = () => {
       })
       .catch(() => {});
 
-    syncCustomSfx('meow');
-    syncCustomSfx('purr');
-
     listen<CatSettings>('settings-changed', (ev) => applyNext(ev.payload)).then((u) => unlistenFns.push(u));
     listen<WinCursorSnapshot>('win-cursor', (ev) => {
       if (!disposed) stageRef.current?.handleInput(ev.payload.x, ev.payload.y, ev.payload.events);
     }).then((u) => unlistenFns.push(u));
     listen<string>('preview-anim', (ev) => {
       if (!disposed) stageRef.current?.triggerAnim(ev.payload as CatAnimState);
-    }).then((u) => unlistenFns.push(u));
-    listen<string>('sfx-changed', (ev) => {
-      if (!disposed && (ev.payload === 'meow' || ev.payload === 'purr')) syncCustomSfx(ev.payload);
     }).then((u) => unlistenFns.push(u));
     listen<boolean>('fullscreen-changed', (ev) => {
       if (!disposed) stageRef.current?.setFullscreenHidden(ev.payload);
@@ -107,6 +97,7 @@ export const DesktopCatOverlay: React.FC = () => {
     <CatCursorStage
       ref={stageRef}
       initialSettings={settings}
+      onSfx={playNativeSfx}
       onBowlPlaced={() => invoke('set_bowl_placing', { active: false }).catch(() => {})}
       onBowlCanceled={() => invoke('stop_feed_mode').catch(() => {})}
     />

@@ -58,6 +58,23 @@ export interface CatCursorStageHandle {
   clampBounds: () => void;
 }
 
+export type SfxKind =
+  | 'paw_slap_l'
+  | 'paw_slap_r'
+  | 'both_slap'
+  | 'key_tap_l'
+  | 'key_tap_r'
+  | 'drag_step'
+  | 'toy_bat'
+  | 'claw_swipe'
+  | 'tail_whip'
+  | 'happy_chirp'
+  | 'pounce_whoosh'
+  | 'meow'
+  | 'purr'
+  | 'stretch_sigh'
+  | 'pomodoro_chime';
+
 interface CatCursorStageProps {
   initialSettings?: CatSettings;
   initialPos?: { x: number; y: number };
@@ -65,6 +82,7 @@ interface CatCursorStageProps {
   onStateChange?: (state: CatAnimState) => void;
   onBowlPlaced?: (x: number, y: number) => void;
   onBowlCanceled?: () => void;
+  onSfx?: (kind: SfxKind) => void;
 }
 
 interface CompanionRigSlot {
@@ -92,6 +110,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       onStateChange,
       onBowlPlaced,
       onBowlCanceled,
+      onSfx,
     },
     ref
   ) => {
@@ -112,9 +131,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
     const onStateChangeRef = useRef(onStateChange);
     const onBowlPlacedRef = useRef(onBowlPlaced);
     const onBowlCanceledRef = useRef(onBowlCanceled);
+    const onSfxRef = useRef(onSfx);
     onStateChangeRef.current = onStateChange;
     onBowlPlacedRef.current = onBowlPlaced;
     onBowlCanceledRef.current = onBowlCanceled;
+    onSfxRef.current = onSfx;
 
     useImperativeHandle(ref, () => ({
       applySettings: (next) => handleApiRef.current?.applySettings(next),
@@ -146,8 +167,28 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       if (!glCanvas || !toyCanvas) return;
       const toyCtx = toyCanvas.getContext('2d', { alpha: true });
 
+      const sfx = {
+        configure: (enabled: boolean, volume: number) => {
+          if (!onSfxRef.current) catSfx.configure(enabled, volume);
+        },
+        pawSlap: (isRight = false) =>
+          onSfxRef.current ? onSfxRef.current(isRight ? 'paw_slap_r' : 'paw_slap_l') : catSfx.pawSlap(isRight),
+        bothSlap: () => (onSfxRef.current ? onSfxRef.current('both_slap') : catSfx.bothSlap()),
+        keyTap: (side = -1) =>
+          onSfxRef.current ? onSfxRef.current(side > 0 ? 'key_tap_r' : 'key_tap_l') : catSfx.keyTap(side),
+        dragStep: () => (onSfxRef.current ? onSfxRef.current('drag_step') : catSfx.dragStep()),
+        toyBat: () => (onSfxRef.current ? onSfxRef.current('toy_bat') : catSfx.toyBat()),
+        tailWhip: () => (onSfxRef.current ? onSfxRef.current('tail_whip') : catSfx.tailWhip()),
+        happyChirp: () => (onSfxRef.current ? onSfxRef.current('happy_chirp') : catSfx.happyChirp()),
+        pounceWhoosh: () => (onSfxRef.current ? onSfxRef.current('pounce_whoosh') : catSfx.pounceWhoosh()),
+        meow: () => (onSfxRef.current ? onSfxRef.current('meow') : catSfx.meow()),
+        purr: () => (onSfxRef.current ? onSfxRef.current('purr') : catSfx.purr()),
+        stretchSigh: () => (onSfxRef.current ? onSfxRef.current('stretch_sigh') : catSfx.stretchSigh()),
+        pomodoroChime: () => (onSfxRef.current ? onSfxRef.current('pomodoro_chime') : catSfx.pomodoroChime()),
+      };
+
       let settings: CatSettings = { ...initialSettings };
-      catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
+      sfx.configure(settings.sfxEnabled, settings.sfxVolume);
 
       const getDpr = () => {
         const cap = settings.gpuMode === 'high' ? 1.5 : settings.gpuMode === 'eco' ? 1.0 : 1.25;
@@ -610,7 +651,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       };
 
       const applyVisualSettings = () => {
-        catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
+        sfx.configure(settings.sfxEnabled, settings.sfxVolume);
         syncCanvasDims();
         const show = settings.enabled && !fullscreenHidden;
         glCanvas.style.opacity = show ? `${settings.opacity}` : '0';
@@ -773,27 +814,27 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (!settings.enabled) return;
         lastMoveAt = performance.now();
         wasSleeping = st === 'sleep';
-        if (st === 'left_paw') { catSfx.pawSlap(false); triggerAction('left_paw', slapMs(false)); }
-        else if (st === 'right_paw') { catSfx.pawSlap(true); triggerAction('right_paw', slapMs(false)); }
-        else if (st === 'both_paws') { catSfx.bothSlap(); triggerAction('both_paws', slapMs(true)); }
+        if (st === 'left_paw') { sfx.pawSlap(false); triggerAction('left_paw', slapMs(false)); }
+        else if (st === 'right_paw') { sfx.pawSlap(true); triggerAction('right_paw', slapMs(false)); }
+        else if (st === 'both_paws') { sfx.bothSlap(); triggerAction('both_paws', slapMs(true)); }
         else if (st === 'drag_grab') { triggerAction('drag_grab', 1800); }
         else if (st === 'loading') { targetYaw = 0.25; triggerAction('loading', 2600); }
-        else if (st === 'meow') { targetYaw = 0.15; catSfx.meow(); triggerAction('meow', scaledMs(1100, 'tricks')); }
-        else if (st === 'purr_turn') { targetYaw = 0.35; catSfx.purr(); triggerAction('purr_turn', scaledMs(2100, 'reactions')); }
+        else if (st === 'meow') { targetYaw = 0.15; sfx.meow(); triggerAction('meow', scaledMs(1100, 'tricks')); }
+        else if (st === 'purr_turn') { targetYaw = 0.35; sfx.purr(); triggerAction('purr_turn', scaledMs(2100, 'reactions')); }
         else if (st === 'spin_fall') { triggerAction('spin_fall', scaledMs(1650, 'reactions')); }
         else if (st === 'stretch') { targetYaw = 0.78; triggerAction('stretch', scaledMs(1500, 'tricks')); }
         else if (st === 'sleep') { targetYaw = 0.52; triggerAction('sleep', 3800); }
         else if (st === 'groom') { targetYaw = 0.42; triggerAction('groom', 2100); }
         else if (st === 'loaf') { targetYaw = 0.55; triggerAction('loaf', 3600); }
-        else if (st === 'knead') { targetYaw = 0.35; catSfx.purr(); triggerAction('knead', 2400); }
+        else if (st === 'knead') { targetYaw = 0.35; sfx.purr(); triggerAction('knead', 2400); }
         else if (st === 'tail_chase') { triggerAction('tail_chase', 2100); }
         else if (st === 'scratch_ear') { targetYaw = 0.48; triggerAction('scratch_ear', 1900); }
         else if (st === 'stalk') { targetYaw = 0.32; triggerAction('stalk', 1500); }
-        else if (st === 'pounce') { targetYaw = 0.52; catSfx.pounceWhoosh(); spawnImpactBurst(targetX, targetY, 'pounce'); triggerAction('pounce', scaledMs(700, 'tricks')); }
+        else if (st === 'pounce') { targetYaw = 0.52; sfx.pounceWhoosh(); spawnImpactBurst(targetX, targetY, 'pounce'); triggerAction('pounce', scaledMs(700, 'tricks')); }
         else if (st === 'eat') { targetYaw = 0.38; triggerAction('eat', 2600); }
         else if (st === 'scroll_scratch' || st === 'scroll_tail_whip') {
           scrollDir = st === 'scroll_scratch' ? 1 : -1;
-          catSfx.tailWhip();
+          sfx.tailWhip();
           triggerAction('scroll_tail_whip', scaledMs(480, 'scroll'));
           spawnImpactBurst(posX, posY, 'whip');
         } else if (st === 'typing') {
@@ -820,7 +861,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           toy.bowlX = x;
           toy.bowlY = y;
           lastMoveAt = now;
-          catSfx.meow();
+          sfx.meow();
           onBowlPlacedRef.current?.(x, y);
           return;
         }
@@ -870,7 +911,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
               overrideUntil = now + scaledMs(1150, 'reactions');
               if (now - lastPurrSfxAt > 950) {
                 lastPurrSfxAt = now;
-                catSfx.purr();
+                sfx.purr();
               }
             }
           }
@@ -896,7 +937,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             }
             if (now - lastPurrSfxAt > 950) {
               lastPurrSfxAt = now;
-              catSfx.purr();
+              sfx.purr();
             }
             targetYaw = 0.35;
             triggerAction('purr_turn', scaledMs(1250, 'reactions'), false);
@@ -921,10 +962,10 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           rapidClicks = rapidClicks.filter((t) => now - t < 1600);
           if (rapidClicks.length >= 5) {
             rapidClicks = [];
-            catSfx.meow();
+            sfx.meow();
             triggerAction('meow', scaledMs(950, 'tricks'));
           } else {
-            catSfx.pawSlap(false);
+            sfx.pawSlap(false);
             triggerAction('left_paw', slapMs(false));
           }
         }
@@ -935,14 +976,14 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         if (events & EVT_RIGHT_DOWN) {
           lastMoveAt = now;
           wasSleeping = false;
-          catSfx.pawSlap(true);
+          sfx.pawSlap(true);
           triggerAction('right_paw', slapMs(false));
         }
         if (events & EVT_MIDDLE_DOWN) {
           lastMoveAt = now;
           wasSleeping = false;
           dblSlapSide = -dblSlapSide;
-          catSfx.pawSlap(dblSlapSide > 0);
+          sfx.pawSlap(dblSlapSide > 0);
           triggerAction(dblSlapSide > 0 ? 'right_paw' : 'left_paw', slapMs(false));
         }
         if (events & EVT_DBLCLICK) {
@@ -950,7 +991,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           lastMoveAt = now;
           wasSleeping = false;
           dblSlapSide = -dblSlapSide;
-          catSfx.pawSlap(dblSlapSide > 0);
+          sfx.pawSlap(dblSlapSide > 0);
           triggerAction(dblSlapSide > 0 ? 'right_paw' : 'left_paw', slapMs(false));
         }
         if ((events & EVT_WHEEL_DOWN) && now - lastScrollTime > 320) {
@@ -958,7 +999,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
           lastScrollTime = now;
           scrollDir = 1;
-          catSfx.tailWhip();
+          sfx.tailWhip();
           triggerAction('scroll_tail_whip', scaledMs(480, 'scroll'));
           spawnImpactBurst(posX, posY, 'whip');
         }
@@ -967,7 +1008,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           wasSleeping = false;
           lastScrollTime = now;
           scrollDir = -1;
-          catSfx.tailWhip();
+          sfx.tailWhip();
           triggerAction('scroll_tail_whip', scaledMs(480, 'scroll'));
           spawnImpactBurst(posX, posY, 'whip');
         }
@@ -975,7 +1016,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           lastMoveAt = now;
           wasSleeping = false;
           targetYaw = 0.2;
-          catSfx.meow();
+          sfx.meow();
           triggerAction('meow', scaledMs(950, 'tricks'));
         }
         if ((events & EVT_TYPE_TAP) && settings.typingRhythm) {
@@ -993,7 +1034,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             typingHold = 1.0;
             typingSide = -typingSide;
             typingCount += 1;
-            catSfx.keyTap(typingSide);
+            sfx.keyTap(typingSide);
             if (now - lastTypingBlinkAt > 260) {
               typingBlinkPulse = 1.0;
               lastTypingBlinkAt = now;
@@ -1135,8 +1176,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
         if (settings.pomodoroEnabled && now - lastPomodoroAt >= settings.pomodoroMins * 60_000) {
           lastPomodoroAt = now;
-          catSfx.pomodoroChime();
-          window.setTimeout(() => { if (!disposed) catSfx.meow(); }, 280);
+          sfx.pomodoroChime();
+          window.setTimeout(() => { if (!disposed) sfx.meow(); }, 280);
           triggerAction('stretch', 1700);
           showBreakToast();
         }
@@ -1323,7 +1364,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           cursorY: targetY,
           toyMode: settings.toyMode,
           onBat: (nx) => {
-            catSfx.toyBat();
+            sfx.toyBat();
             if (!overrideState && !isLeftHeld) {
               triggerAction(nx >= 0 ? 'right_paw' : 'left_paw', slapMs(false));
             }
@@ -1376,11 +1417,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
           const bx = posX - Math.sin(facingYaw) * 26 * sc;
           const by = posY - Math.cos(facingYaw) * 18 * sc + 16 * sc;
           spawnImpactBurst(bx, by, 'drag_dust');
-          if (speed > 45) catSfx.dragStep();
+          if (speed > 45) sfx.dragStep();
         }
         if (curState !== prevState) {
-          if (curState === 'stretch' && prevState !== 'stretch') catSfx.stretchSigh();
-          if (curState === 'purr_turn' && prevState !== 'purr_turn') catSfx.happyChirp();
+          if (curState === 'stretch' && prevState !== 'stretch') sfx.stretchSigh();
+          if (curState === 'purr_turn' && prevState !== 'purr_turn') sfx.happyChirp();
           prevState = curState;
           stateStartedAt = now;
         }
