@@ -4,20 +4,30 @@ use std::path::PathBuf;
 
 const SETUP_PS1: &str = include_str!("../../scripts/setup-uiaccess.ps1");
 const UIACCESS_MANIFEST: &str = include_str!("../app-uiaccess.manifest");
+#[cfg(windows)]
+const HELPER_EXE_BYTES: &[u8] =
+    include_bytes!("../uiaccess-helper/target/release/kitty-overlay-uiaccess.exe");
+
+pub const HELPER_EXE_NAME: &str = "kitty-overlay-uiaccess.exe";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiAccessStatus {
     pub installed: bool,
     pub running_from_ui_access: bool,
+    pub helper_running: bool,
     pub sdk_ready: bool,
 }
 
-fn install_dir() -> PathBuf {
+pub fn install_dir() -> PathBuf {
     let pf = std::env::var_os("ProgramFiles")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
     pf.join("KittyCursor")
+}
+
+pub fn helper_path() -> PathBuf {
+    install_dir().join(HELPER_EXE_NAME)
 }
 
 #[cfg(windows)]
@@ -38,76 +48,9 @@ fn has_sdk_tool(name: &str) -> bool {
     false
 }
 
-#[cfg(windows)]
-pub fn has_uiaccess_token() -> bool {
-    use std::ffi::c_void;
-
-    type Handle = *mut c_void;
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_UI_ACCESS: i32 = 26; // TOKEN_INFORMATION_CLASS::TokenUIAccess
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> Handle;
-        fn CloseHandle(h_object: Handle) -> i32;
-    }
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn OpenProcessToken(process_handle: Handle, desired_access: u32, token_handle: *mut Handle) -> i32;
-        fn GetTokenInformation(
-            token_handle: Handle,
-            token_info_class: i32,
-            token_info: *mut c_void,
-            token_info_length: u32,
-            return_length: *mut u32,
-        ) -> i32;
-    }
-
-    unsafe {
-        let mut token: Handle = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 || token.is_null() {
-            return false;
-        }
-        let mut ui_access: u32 = 0;
-        let mut ret_len: u32 = 0;
-        let ok = GetTokenInformation(
-            token,
-            TOKEN_UI_ACCESS,
-            (&mut ui_access as *mut u32).cast::<c_void>(),
-            std::mem::size_of::<u32>() as u32,
-            &mut ret_len,
-        );
-        let _ = CloseHandle(token);
-        ok != 0 && ui_access != 0
-    }
-}
-
-#[cfg(not(windows))]
-pub fn has_uiaccess_token() -> bool {
-    false
-}
-
-pub fn is_running_from_program_files() -> bool {
-    let dir = install_dir();
-    std::env::current_exe()
-        .ok()
-        .map(|exe| {
-            let e = exe.to_string_lossy().to_lowercase();
-            let d = dir.to_string_lossy().to_lowercase();
-            e.starts_with(&d)
-        })
-        .unwrap_or(false)
-}
-
-pub fn is_uiaccess_context() -> bool {
-    has_uiaccess_token() || is_running_from_program_files()
-}
-
 pub fn status() -> UiAccessStatus {
-    let dir = install_dir();
-    let target = dir.join("kitty-cursor.exe");
-    let installed = target.is_file();
-    let running_from_ui_access = is_uiaccess_context();
+    let installed = helper_path().is_file();
+    let helper_running = crate::uiaccess_bridge::is_helper_alive();
 
     #[cfg(windows)]
     let sdk_ready = has_sdk_tool("mt.exe") && has_sdk_tool("signtool.exe");
@@ -116,8 +59,23 @@ pub fn status() -> UiAccessStatus {
 
     UiAccessStatus {
         installed,
-        running_from_ui_access,
+        running_from_ui_access: helper_running,
+        helper_running,
         sdk_ready,
+    }
+}
+
+pub fn try_autostart_helper() -> bool {
+    let p = helper_path();
+    if !p.is_file() {
+        return false;
+    }
+    match crate::uiaccess_bridge::launch_helper(&p) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("[uiaccess] helper autostart skipped: {e}");
+            false
+        }
     }
 }
 
@@ -138,8 +96,16 @@ pub fn run_action(action: &str) -> Result<(), String> {
         ) -> isize;
     }
 
-    if !matches!(action, "install" | "uninstall") {
+    if !matches!(action, "install" | "uninstall" | "start") {
         return Err("Invalid UIAccess action".to_string());
+    }
+
+    if action == "start" {
+        return crate::uiaccess_bridge::launch_helper(&helper_path());
+    }
+
+    if action == "uninstall" {
+        crate::uiaccess_bridge::shutdown();
     }
 
     let stage_dir = std::env::temp_dir().join("kittycursor-uiaccess-stage");
@@ -157,13 +123,14 @@ pub fn run_action(action: &str) -> Result<(), String> {
         if !has_sdk_tool("mt.exe") || !has_sdk_tool("signtool.exe") {
             return Err("Windows SDK tools (mt.exe / signtool.exe) not found.".to_string());
         }
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("Failed locating current executable: {e}"))?;
+        let staged_helper = stage_dir.join(HELPER_EXE_NAME);
+        fs::write(&staged_helper, HELPER_EXE_BYTES)
+            .map_err(|e| format!("Failed extracting UIAccess helper: {e}"))?;
         let s_script = script_path.to_string_lossy().replace('"', "");
-        let s_exe = exe.to_string_lossy().replace('"', "");
+        let s_exe = staged_helper.to_string_lossy().replace('"', "");
         let s_man = manifest_path.to_string_lossy().replace('"', "");
         format!(
-            "-NoProfile -ExecutionPolicy Bypass -File \"{s_script}\" -Install -SourceExe \"{s_exe}\" -Manifest \"{s_man}\" -LaunchAfter"
+            "-NoProfile -ExecutionPolicy Bypass -File \"{s_script}\" -Install -SourceExe \"{s_exe}\" -Manifest \"{s_man}\""
         )
     } else {
         let s_script = script_path.to_string_lossy().replace('"', "");

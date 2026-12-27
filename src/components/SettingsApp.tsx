@@ -123,7 +123,7 @@ const PREVIEW_ACTIONS: Array<{ state: CatAnimState; label: string }> = [
   { state: 'sleep', label: 'Sleep' },
 ];
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.2.0';
 
 function ToggleRow({
   label,
@@ -227,6 +227,7 @@ export const SettingsApp: React.FC = () => {
     const unsubs = [
       listen<CatSettings>('settings-changed', (ev) => setSettings(ev.payload)),
       listen<FeedState>('feed-state', (ev) => setFeedState(ev.payload)),
+      listen<UiAccessStatus>('uiaccess-status-changed', (ev) => setUiAccess(ev.payload)),
       listen<UpdateInfo>('update-available', (ev) => setUpdateInfo(ev.payload)),
       listen<UpdateInfo>('update-checked', (ev) => {
         setCheckingUpdate(false);
@@ -706,13 +707,13 @@ export const SettingsApp: React.FC = () => {
               <div className="kc-card-head">
                 <h2>Over Taskbar &amp; Admin Apps</h2>
                 {uiAccess && (
-                  <span className={`kc-chip ${uiAccess.runningFromUiAccess ? 'is-live' : ''}`}>
-                    {uiAccess.runningFromUiAccess ? 'Active' : uiAccess.installed ? 'Installed' : uiAccess.sdkReady ? 'Ready' : 'SDK missing'}
+                  <span className={`kc-chip ${uiAccess.helperRunning ? 'is-live' : ''}`}>
+                    {uiAccess.helperRunning ? 'Helper Live' : uiAccess.installed ? 'Installed' : uiAccess.sdkReady ? 'Ready' : 'SDK missing'}
                   </span>
                 )}
               </div>
               <span className="kc-hint">
-                Signs &amp; installs into Program Files\KittyCursor via Windows UAC so your pet floats above Task Manager &amp; Admin apps.
+                Installs a tiny signed pure-Win32 helper (128 KB, zero WebView2) into Program Files\KittyCursor so your pet floats above Task Manager &amp; Admin apps while WebView2 stays fully sandboxed.
               </span>
               <div className="kc-btn-row">
                 <button
@@ -723,8 +724,13 @@ export const SettingsApp: React.FC = () => {
                     setUiAccessBusy(true);
                     try {
                       await invoke('run_uiaccess_action', { action: 'install' });
-                      flash('Approve UAC prompt to install');
-                      window.setTimeout(() => invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {}), 3500);
+                      flash('Approve UAC prompt to install helper');
+                      window.setTimeout(async () => {
+                        try {
+                          await invoke('run_uiaccess_action', { action: 'start' });
+                        } catch {}
+                        invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
+                      }, 4500);
                     } catch (err) {
                       flash(String(err));
                     } finally {
@@ -732,8 +738,29 @@ export const SettingsApp: React.FC = () => {
                     }
                   }}
                 >
-                  {uiAccess?.installed ? 'Update UIAccess' : 'Enable UIAccess'}
+                  {uiAccess?.installed ? 'Update Helper' : 'Enable UIAccess'}
                 </button>
+                {uiAccess?.installed && !uiAccess?.helperRunning && (
+                  <button
+                    type="button"
+                    className="kc-btn"
+                    disabled={uiAccessBusy}
+                    onClick={async () => {
+                      setUiAccessBusy(true);
+                      try {
+                        await invoke('run_uiaccess_action', { action: 'start' });
+                        flash('UIAccess helper started');
+                        invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {});
+                      } catch (err) {
+                        flash(String(err));
+                      } finally {
+                        setUiAccessBusy(false);
+                      }
+                    }}
+                  >
+                    Start Helper
+                  </button>
+                )}
                 {uiAccess?.installed && (
                   <button
                     type="button"
@@ -744,7 +771,7 @@ export const SettingsApp: React.FC = () => {
                       try {
                         await invoke('run_uiaccess_action', { action: 'uninstall' });
                         flash('Approve UAC prompt to uninstall');
-                        window.setTimeout(() => invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {}), 3000);
+                        window.setTimeout(() => invoke<UiAccessStatus>('get_uiaccess_status').then(setUiAccess).catch(() => {}), 3500);
                       } catch (err) {
                         flash(String(err));
                       } finally {

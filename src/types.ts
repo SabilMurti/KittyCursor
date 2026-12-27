@@ -134,6 +134,7 @@ export interface PerchTarget {
 export interface UiAccessStatus {
   installed: boolean;
   runningFromUiAccess: boolean;
+  helperRunning: boolean;
   sdkReady: boolean;
 }
 

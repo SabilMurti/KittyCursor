@@ -2,6 +2,7 @@ mod audio_meter;
 mod keep_awake;
 mod settings;
 mod uiaccess;
+mod uiaccess_bridge;
 mod updater;
 mod win_input;
 
@@ -43,6 +44,7 @@ fn broadcast_settings(app: &AppHandle, s: &CatSettings) {
             win_input::raise_overlay_topmost();
             win_input::force_emit_cursor();
         } else {
+            uiaccess_bridge::hide_all();
             let _ = overlay.hide();
         }
     }
@@ -345,14 +347,82 @@ fn get_uiaccess_status() -> uiaccess::UiAccessStatus {
 }
 
 #[tauri::command]
-fn run_uiaccess_action(action: String) -> Result<(), String> {
+fn run_uiaccess_action(app: AppHandle, action: String) -> Result<(), String> {
     win_input::restore_os_cursor();
-    uiaccess::run_action(&action)
+    let res = uiaccess::run_action(&action);
+    if res.is_ok() {
+        let _ = app.emit("uiaccess-status-changed", uiaccess::status());
+    }
+    res
+}
+
+#[tauri::command]
+fn set_uiaccess_slot_hidden(slot: u32) {
+    let _ = uiaccess_bridge::write_slot(slot as usize, 0, 0, 0, 0, false, false, &[]);
+}
+
+#[tauri::command]
+fn push_uiaccess_frame(req: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let headers = req.headers();
+    let parse_i32 = |name: &str| -> Result<i32, String> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<i32>().ok())
+            .ok_or_else(|| format!("Missing header {name}"))
+    };
+    let parse_u32 = |name: &str| -> Result<u32, String> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u32>().ok())
+            .ok_or_else(|| format!("Missing header {name}"))
+    };
+    let slot = parse_u32("x-slot")? as usize;
+    let vis = parse_u32("x-vis")? != 0;
+    if !vis {
+        return uiaccess_bridge::write_slot(slot, 0, 0, 0, 0, false, false, &[]);
+    }
+    let x = parse_i32("x-x")?;
+    let y = parse_i32("x-y")?;
+    let w = parse_u32("x-w")?;
+    let h = parse_u32("x-h")?;
+    let flip_y = headers
+        .get("x-flip")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s != "0")
+        .unwrap_or(true);
+    let bytes = match req.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => return Err("Expected raw binary frame payload".to_string()),
+    };
+    uiaccess_bridge::write_slot(slot, x, y, w, h, true, flip_y, bytes)
+}
+
+#[tauri::command]
+fn set_overlay_bridge_mode(app: AppHandle, active: bool) {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if active {
+            // Shrink overlay to a tiny 16x16 parked corner window so WebView2 keeps
+            // full 60fps requestAnimationFrame without any fullscreen HWND blocking taskbar!
+            let _ = overlay.set_size(PhysicalSize::new(16, 16));
+            let _ = overlay.set_position(PhysicalPosition::new(0, 0));
+            let _ = overlay.set_ignore_cursor_events(true);
+        } else {
+            let bounds = win_input::overlay_bounds();
+            let _ = overlay.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+            let _ = overlay.set_size(PhysicalSize::new(bounds.width as u32, bounds.height as u32));
+            let _ = overlay.set_always_on_top(true);
+            let _ = overlay.set_ignore_cursor_events(true);
+            win_input::raise_overlay_topmost();
+        }
+    }
 }
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     keep_awake::stop();
+    uiaccess_bridge::shutdown();
     win_input::stop();
     win_input::restore_os_cursor();
     app.exit(0);
@@ -363,9 +433,10 @@ fn write_crash_log(kind: &str, msg: &str) {
     let _ = fs::create_dir_all(&dir);
     let log_path = dir.join("last-error.log");
     let truncated: String = msg.chars().take(1800).collect();
-    let ui = uiaccess::is_uiaccess_context();
-    let body = format!("[{kind}] uiaccess={ui} exe={}\n{truncated}\n",
-        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
+    let body = format!(
+        "[{kind}] exe={}\n{truncated}\n",
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+    );
     let _ = fs::write(log_path, body);
 }
 
@@ -374,40 +445,24 @@ pub fn run() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         write_crash_log("panic", &info.to_string());
+        uiaccess_bridge::shutdown();
         win_input::restore_os_cursor();
         prev_hook(info);
     }));
 
     let initial = load_settings();
 
-    // Configure real WebView2 GPU acceleration flags BEFORE browser engine initializes
+    // Configure real WebView2 GPU acceleration flags BEFORE browser engine initializes.
+    // Chromium sandbox stays 100% ON — UIAccess runs in the separate pure-Win32 helper!
     #[cfg(windows)]
     {
-        let uiaccess_mode = uiaccess::is_uiaccess_context();
-        if uiaccess_mode && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-            if let Some(local_data) = dirs::data_local_dir() {
-                let udf = local_data.join("KittyCursor").join("EBWebView-UIAccess");
-                if fs::create_dir_all(&udf).is_ok() {
-                    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", udf);
-                }
-            }
-        }
-
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             let gpu_flags = match initial.gpu_mode.as_str() {
                 "high" => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --enable-accelerated-2d-canvas --enable-webgl",
                 "eco" => "--disable-gpu-vsync --enable-low-power-gpu-acceleration",
                 _ => "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl",
             };
-            // On Windows 11 24H2/25H2, WebView2's Chromium sandbox can fail under a uiAccess="true"
-            // token with 0x80070057 / 0x8000FFFF. Only disable the sandbox in UIAccess mode;
-            // normal KittyCursor keeps full sandboxing ON.
-            let args = if uiaccess_mode {
-                format!("{gpu_flags} --no-sandbox")
-            } else {
-                gpu_flags.to_string()
-            };
-            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", gpu_flags);
         }
     }
 
@@ -608,6 +663,9 @@ pub fn run() {
             }
             let _tray = tray_builder.build(app)?;
 
+            // Automatically start the signed pure-Win32 UIAccess helper if installed.
+            let _ = uiaccess::try_autostart_helper();
+
             // Silent background update check (~6s after startup, never blocks launch)
             if initial.auto_check_updates {
                 let upd_app = handle.clone();
@@ -703,6 +761,9 @@ pub fn run() {
             set_bowl_placing,
             get_uiaccess_status,
             run_uiaccess_action,
+            push_uiaccess_frame,
+            set_uiaccess_slot_hidden,
+            set_overlay_bridge_mode,
             quit_app,
         ])
         .build(tauri::generate_context!())
@@ -715,6 +776,7 @@ pub fn run() {
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 keep_awake::stop();
+                uiaccess_bridge::shutdown();
                 win_input::stop();
                 win_input::restore_os_cursor();
             }

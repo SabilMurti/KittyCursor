@@ -53,14 +53,21 @@ export interface CatCursorStageHandle {
   resetToy?: () => void;
   setFeedState?: (feed: FeedState) => void;
   setBowlPlacing?: (active: boolean) => void;
-  setDisplayBounds?: (width: number, height: number) => void;
+  setDisplayBounds?: (width: number, height: number, originX?: number, originY?: number) => void;
+  setBridgeMode?: (active: boolean) => void;
   clampBounds: () => void;
+}
+
+export interface BridgeCallbacks {
+  pushFrame: (slot: number, x: number, y: number, w: number, h: number, flipY: boolean, data: Uint8Array) => Promise<void>;
+  hideSlot: (slot: number) => void;
 }
 
 interface CatCursorStageProps {
   initialSettings?: CatSettings;
   initialPos?: { x: number; y: number };
   className?: string;
+  bridgeCallbacks?: BridgeCallbacks;
   onStateChange?: (state: CatAnimState) => void;
   onBowlPlaced?: (x: number, y: number) => void;
   onBowlCanceled?: () => void;
@@ -88,6 +95,7 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       initialSettings = DEFAULT_SETTINGS,
       initialPos,
       className = 'overlay-root',
+      bridgeCallbacks,
       onStateChange,
       onBowlPlaced,
       onBowlCanceled,
@@ -108,9 +116,11 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
     const toastRef = useRef<HTMLDivElement>(null);
 
     const handleApiRef = useRef<CatCursorStageHandle | null>(null);
+    const bridgeCallbacksRef = useRef(bridgeCallbacks);
     const onStateChangeRef = useRef(onStateChange);
     const onBowlPlacedRef = useRef(onBowlPlaced);
     const onBowlCanceledRef = useRef(onBowlCanceled);
+    bridgeCallbacksRef.current = bridgeCallbacks;
     onStateChangeRef.current = onStateChange;
     onBowlPlacedRef.current = onBowlPlaced;
     onBowlCanceledRef.current = onBowlCanceled;
@@ -125,7 +135,8 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
       resetToy: () => handleApiRef.current?.resetToy?.(),
       setFeedState: (feed) => handleApiRef.current?.setFeedState?.(feed),
       setBowlPlacing: (active) => handleApiRef.current?.setBowlPlacing?.(active),
-      setDisplayBounds: (w, h) => handleApiRef.current?.setDisplayBounds?.(w, h),
+      setDisplayBounds: (w, h, ox, oy) => handleApiRef.current?.setDisplayBounds?.(w, h, ox, oy),
+      setBridgeMode: (active) => handleApiRef.current?.setBridgeMode?.(active),
       clampBounds: () => handleApiRef.current?.clampBounds(),
     }));
 
@@ -168,10 +179,35 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
 
       let viewW = window.innerWidth;
       let viewH = window.innerHeight;
+      let originX = 0;
+      let originY = 0;
       let curDpr = getDpr();
+      let bridgeActive = false;
+      let bridgeBusy = false;
+      let bridgeSlotVis = [false, false, false, false];
+      let bridgeBufs: Array<Uint8Array | null> = [null, null, null, null];
+      const BRIDGE_MAX_DIMS: Array<[number, number]> = [
+        [512, 512],
+        [320, 320],
+        [320, 320],
+        [384, 384],
+      ];
 
       const syncCanvasDims = () => {
         curDpr = getDpr();
+        if (bridgeActive) {
+          renderer.setPixelRatio(1);
+          renderer.setSize(512, 512, false);
+          glCanvas.style.width = '512px';
+          glCanvas.style.height = '512px';
+          if (toyCanvas.width !== 384 || toyCanvas.height !== 384) {
+            toyCanvas.width = 384;
+            toyCanvas.height = 384;
+            toyCanvas.style.width = '384px';
+            toyCanvas.style.height = '384px';
+          }
+          return;
+        }
         const rw = Math.max(1, Math.round(viewW));
         const rh = Math.max(1, Math.round(viewH));
         renderer.setPixelRatio(curDpr);
@@ -592,9 +628,19 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         catSfx.configure(settings.sfxEnabled, settings.sfxVolume);
         syncCanvasDims();
         const show = settings.enabled && !fullscreenHidden;
-        glCanvas.style.opacity = show ? `${settings.opacity}` : '0';
-        toyCanvas.style.opacity = show ? '1' : '0';
-        if (dot) dot.style.opacity = show && (settings.showHotspot || settings.hideOsCursor) ? '1' : '0';
+        const showDom = show && !bridgeActive;
+        glCanvas.style.opacity = showDom ? `${settings.opacity}` : '0';
+        toyCanvas.style.opacity = showDom ? '1' : '0';
+        if (badgesEl) badgesEl.style.opacity = showDom ? '1' : '0';
+        if (dot) dot.style.opacity = showDom && (settings.showHotspot || settings.hideOsCursor) ? '1' : '0';
+        if (!show && bridgeActive) {
+          for (let i = 0; i < 4; i++) {
+            if (bridgeSlotVis[i]) {
+              bridgeCallbacksRef.current?.hideSlot(i);
+              bridgeSlotVis[i] = false;
+            }
+          }
+        }
         if (settings.species === 'cat') {
           loadCatModel(modelVariantFor(settings.furStyle));
         } else {
@@ -931,23 +977,43 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
         resetToy() {
           resetToyForMode(toy, settings.toyMode, posX, posY, viewW, viewH);
         },
-        setDisplayBounds(w, h) {
+        setDisplayBounds(w, h, ox = 0, oy = 0) {
           if (w > 120 && h > 120) {
             viewW = w;
             viewH = h;
+            originX = ox;
+            originY = oy;
             syncCanvasDims();
           }
           clampPetPos();
         },
+        setBridgeMode(active) {
+          const next = Boolean(active && bridgeCallbacksRef.current);
+          if (bridgeActive === next) return;
+          bridgeActive = next;
+          bridgeBusy = false;
+          if (!next) {
+            for (let i = 0; i < 4; i++) {
+              if (bridgeSlotVis[i]) {
+                bridgeCallbacksRef.current?.hideSlot(i);
+                bridgeSlotVis[i] = false;
+              }
+            }
+          }
+          applyVisualSettings();
+        },
         clampBounds() {
-          viewW = window.innerWidth;
-          viewH = window.innerHeight;
+          if (!bridgeActive) {
+            viewW = window.innerWidth;
+            viewH = window.innerHeight;
+          }
           syncCanvasDims();
           clampPetPos();
         },
       };
 
       const onViewResize = () => {
+        if (bridgeActive) return;
         viewW = window.innerWidth;
         viewH = window.innerHeight;
         syncCanvasDims();
@@ -1251,27 +1317,109 @@ export const CatCursorStage = forwardRef<CatCursorStageHandle, CatCursorStagePro
             }
           }
 
-          // 3. Render toys & Food Bowl on lightweight 2D canvas
-          if (toyCtx) {
-            toyCtx.setTransform(curDpr, 0, 0, curDpr, 0, 0);
-            toyCtx.clearRect(0, 0, viewW, viewH);
-            drawToys2D(toyCtx, toy, elapsed);
-          }
+          // 3 & 4. Render either to the native pure-Win32 UIAccess helper (Bridge Mode)
+          // or directly inside the standard WebView2 overlay.
+          if (bridgeActive && bridgeCallbacksRef.current) {
+            const cb = bridgeCallbacksRef.current;
+            if (!bridgeBusy) {
+              const dprWin = window.devicePixelRatio || 1;
+              const gl = renderer.getContext();
+              const tasks: Array<Promise<void>> = [];
 
-          // 4. Depth-sorted single-pass WebGL render (Main + 0–2 3D companions!)
-          renderer.setScissorTest(false);
-          renderer.clear();
-          renderer.setScissorTest(true);
-          const renderList: Array<{ y: number; fn: () => void }> = [];
-          for (let i = 0; i < compCount; i++) {
-            const ag = companions[i];
-            const cSize = Math.round(sizePx * ag.scaleMult);
-            renderList.push({ y: ag.y, fn: () => renderInBox(companionScenes[i], ag.x, ag.y, cSize) });
+              const sendGlSlot = (slot: number, scene: THREE.Scene, cx: number, cy: number, lSize: number) => {
+                const [maxW, maxH] = BRIDGE_MAX_DIMS[slot];
+                const phys = Math.min(maxW, maxH, Math.max(24, Math.round(lSize * dprWin)));
+                if (!bridgeBufs[slot]) bridgeBufs[slot] = new Uint8Array(maxW * maxH * 4);
+                const buf = bridgeBufs[slot]!;
+                renderer.setScissorTest(false);
+                renderer.clear();
+                renderer.setScissorTest(true);
+                renderer.setViewport(0, 0, phys, phys);
+                renderer.setScissor(0, 0, phys, phys);
+                renderer.render(scene, camera);
+                renderer.setScissorTest(false);
+                gl.readPixels(0, 0, phys, phys, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+                const len = phys * phys * 4;
+                if (settings.opacity < 0.99) {
+                  const aMul = settings.opacity;
+                  for (let p = 0; p < len; p += 4) {
+                    buf[p] = Math.round(buf[p] * aMul);
+                    buf[p + 1] = Math.round(buf[p + 1] * aMul);
+                    buf[p + 2] = Math.round(buf[p + 2] * aMul);
+                    buf[p + 3] = Math.round(buf[p + 3] * aMul);
+                  }
+                }
+                const px = Math.round(originX + cx * dprWin - phys / 2);
+                const py = Math.round(originY + cy * dprWin - phys / 2);
+                bridgeSlotVis[slot] = true;
+                tasks.push(cb.pushFrame(slot, px, py, phys, phys, true, buf.subarray(0, len)));
+              };
+
+              sendGlSlot(0, mainScene, posX, posY, sizePx);
+              for (let i = 0; i < 2; i++) {
+                if (i < compCount) {
+                  const ag = companions[i];
+                  sendGlSlot(i + 1, companionScenes[i], ag.x, ag.y, Math.round(sizePx * ag.scaleMult));
+                } else if (bridgeSlotVis[i + 1]) {
+                  cb.hideSlot(i + 1);
+                  bridgeSlotVis[i + 1] = false;
+                }
+              }
+
+              const toyShown = toy.active || toy.bowlActive || toy.bowlPlacing;
+              if (toyCtx && toyShown) {
+                const bx = toy.bowlActive || toy.bowlPlacing ? toy.bowlX : toy.x;
+                const by = toy.bowlActive || toy.bowlPlacing ? toy.bowlY : toy.y;
+                const tw = 384;
+                const th = 384;
+                const leftL = bx - tw / 2;
+                const topL = by - th / 2;
+                toyCtx.setTransform(1, 0, 0, 1, 0, 0);
+                toyCtx.clearRect(0, 0, tw, th);
+                toyCtx.save();
+                toyCtx.translate(-leftL, -topL);
+                drawToys2D(toyCtx, toy, elapsed);
+                toyCtx.restore();
+                const img = toyCtx.getImageData(0, 0, tw, th);
+                bridgeSlotVis[3] = true;
+                const px = Math.round(originX + leftL * dprWin);
+                const py = Math.round(originY + topL * dprWin);
+                tasks.push(cb.pushFrame(3, px, py, tw, th, false, new Uint8Array(img.data.buffer)));
+              } else if (bridgeSlotVis[3]) {
+                cb.hideSlot(3);
+                bridgeSlotVis[3] = false;
+              }
+
+              if (tasks.length > 0) {
+                bridgeBusy = true;
+                Promise.all(tasks)
+                  .catch(() => {})
+                  .finally(() => { bridgeBusy = false; });
+              }
+            }
+          } else {
+            // 3. Render toys & Food Bowl on lightweight 2D canvas
+            if (toyCtx) {
+              toyCtx.setTransform(curDpr, 0, 0, curDpr, 0, 0);
+              toyCtx.clearRect(0, 0, viewW, viewH);
+              drawToys2D(toyCtx, toy, elapsed);
+            }
+
+            // 4. Depth-sorted single-pass WebGL render (Main + 0–2 3D companions!)
+            renderer.setScissorTest(false);
+            renderer.clear();
+            renderer.setScissorTest(true);
+            const renderList: Array<{ y: number; fn: () => void }> = [];
+            for (let i = 0; i < compCount; i++) {
+              const ag = companions[i];
+              const cSize = Math.round(sizePx * ag.scaleMult);
+              renderList.push({ y: ag.y, fn: () => renderInBox(companionScenes[i], ag.x, ag.y, cSize) });
+            }
+            renderList.push({ y: posY, fn: () => renderInBox(mainScene, posX, posY, sizePx) });
+            renderList.sort((a, b) => a.y - b.y);
+            for (const item of renderList) item.fn();
+            renderer.setScissorTest(false);
           }
-          renderList.push({ y: posY, fn: () => renderInBox(mainScene, posX, posY, sizePx) });
-          renderList.sort((a, b) => a.y - b.y);
-          for (const item of renderList) item.fn();
-          renderer.setScissorTest(false);
         }
 
         raf = requestAnimationFrame(tick);
