@@ -29,7 +29,20 @@ import {
 } from '../types';
 
 const RELEASES_URL = 'https://github.com/SabilMurti/KittyCursor/releases/latest';
+const LATEST_API_URL = 'https://api.github.com/repos/SabilMurti/KittyCursor/releases/latest';
+const ALLOWED_DL_PREFIX = 'https://github.com/SabilMurti/KittyCursor/releases/download/';
+const DL_CACHE_KEY = 'kc_latest_dl_v1';
 const REPO_URL = 'https://github.com/SabilMurti/KittyCursor';
+
+interface LatestReleaseAsset {
+  url: string;
+  tag: string;
+  sizeMb: string | null;
+}
+
+function isSafeDownloadUrl(raw: unknown): raw is string {
+  return typeof raw === 'string' && raw.startsWith(ALLOWED_DL_PREFIX) && raw.endsWith('_x64-setup.exe');
+}
 
 const THEME_PRESETS: Array<Exclude<FurTheme, 'custom'>> = [
   'orange', 'black', 'cream', 'calico', 'siamese', 'silver_tabby', 'gray', 'white',
@@ -108,6 +121,52 @@ export const PlaygroundApp: React.FC = () => {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [eqBars, setEqBars] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  const [latestDl, setLatestDl] = useState<LatestReleaseAsset | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const cached = sessionStorage.getItem(DL_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as LatestReleaseAsset & { ts: number };
+        if (Date.now() - parsed.ts < 600_000 && isSafeDownloadUrl(parsed.url)) {
+          setLatestDl({ url: parsed.url, tag: parsed.tag, sizeMb: parsed.sizeMb });
+          return;
+        }
+      }
+    } catch {
+      // ignore unavailable/corrupt sessionStorage
+    }
+    fetch(LATEST_API_URL, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.assets)) return;
+        const asset = data.assets.find(
+          (a: { name?: string; browser_download_url?: string }) =>
+            typeof a?.name === 'string' &&
+            a.name.endsWith('_x64-setup.exe') &&
+            isSafeDownloadUrl(a?.browser_download_url)
+        );
+        if (!asset) return;
+        const next: LatestReleaseAsset = {
+          url: asset.browser_download_url,
+          tag: typeof data.tag_name === 'string' ? data.tag_name : 'latest',
+          sizeMb: typeof asset.size === 'number' ? `${(asset.size / (1024 * 1024)).toFixed(1)} MB` : null,
+        };
+        setLatestDl(next);
+        try {
+          sessionStorage.setItem(DL_CACHE_KEY, JSON.stringify({ ...next, ts: Date.now() }));
+        } catch {
+          // ignore storage quota errors
+        }
+      })
+      .catch(() => {
+        // Fallback link stays RELEASES_URL
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const patch = (partial: Partial<CatSettings>) => {
     setSettings((prev) => {
@@ -261,8 +320,17 @@ export const PlaygroundApp: React.FC = () => {
           <button type="button" className={`pg-icon-btn ${drawerOpen ? 'is-active' : ''}`} onClick={() => setDrawerOpen((o) => !o)}>
             {drawerOpen ? 'Close' : 'Customize'}
           </button>
-          <a className="pg-btn-primary" href={RELEASES_URL} target="_blank" rel="noreferrer">
-            Windows
+          <a
+            className="pg-btn-primary"
+            href={latestDl ? latestDl.url : RELEASES_URL}
+            title={
+              latestDl
+                ? `Direct download KittyCursor ${latestDl.tag}${latestDl.sizeMb ? ` (${latestDl.sizeMb})` : ''}`
+                : 'Download latest KittyCursor installer for Windows'
+            }
+            {...(latestDl ? { download: '' } : { target: '_blank', rel: 'noreferrer' })}
+          >
+            {latestDl ? `Download ${latestDl.tag}` : 'Download'}
           </a>
           <a className="pg-icon-btn" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub
