@@ -12,7 +12,7 @@
 
 <br />
 
-![KittyCursor — Paw-Anchored Slap & Hind-Leg Drag Walk](docs/media/demo-actions.gif)
+![KittyCursor — 3D Sticker Pets for your Cursor](docs/promo/00-thumbnail-16x9.png)
 
 **[Try Live Web Playground →](https://sabilmurti.github.io/KittyCursor/)** &nbsp;·&nbsp; **[Download Windows Installer →](https://github.com/SabilMurti/KittyCursor/releases/latest)** &nbsp;·&nbsp; **[Preview Video (MP4)](docs/media/kittycursor-preview.mp4)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)**
 
@@ -25,22 +25,32 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/media/demo-typing.gif" alt="3D Mini Keyboard Typing" width="100%" />
-      <br /><sub><b>3D Mini Mechanical Keyboard</b> — pops in on typing with alternating paw taps</sub>
+      <img src="docs/promo/01-threads-cover.png" alt="KittyCursor — Give your cursor a 3D pet" width="100%" />
+      <br /><sub><b>01 · Meet KittyCursor</b> — 3D sticker companion everywhere on your desktop</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/media/demo-belly-rub.gif" alt="Tail Scroll Whip and Supine Belly Rub" width="100%" />
-      <br /><sub><b>Tail Scroll Whip &amp; Supine Belly Rub</b> — dynamic 6-segment tail &amp; cozy roll</sub>
+      <img src="docs/promo/02-threads-typing.png" alt="KittyCursor — 3D Mini Keyboard Typing" width="100%" />
+      <br /><sub><b>02 · 3D Mini Keyboard Typing</b> — Any Key / Text Input Only · Zero Keylogging</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/media/demo-live3d-settings.gif" alt="Live Animated 3D Pets Settings" width="100%" />
-      <br /><sub><b>Live 3D Pets Picker</b> — all 12 animated 3D models in 1 shared WebGL context</sub>
+      <img src="docs/promo/03-threads-actions.png" alt="KittyCursor — Slap, Drag Walk, Tail Whip & Belly Rub" width="100%" />
+      <br /><sub><b>03 · Expressive 3D Physics</b> — Slap, Hind-Leg Drag, Tail Whip &amp; Belly Rub</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/playground-dark-bones.png" alt="Dark Studio with Calico, Bow, Mouse Toy and Bones" width="100%" />
-      <br /><sub><b>Custom Coats, Accessories, Toys &amp; Debug Bones</b></sub>
+      <img src="docs/promo/04-threads-12-pets.png" alt="KittyCursor — 12 Live 3D Pets in Settings" width="100%" />
+      <br /><sub><b>04 · 12 Live 3D Pets</b> — Real animated 3D models &amp; 8 cat coats</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/promo/05-threads-features.png" alt="KittyCursor — Dark Studio & Desktop Features" width="100%" />
+      <br /><sub><b>05 · Built for Daily Use</b> — Dark Studio, Music Beat Bounce, Taskbar Free &amp; .ani</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/promo/06-threads-cta.png" alt="KittyCursor — Try Live Playground & Windows Installer" width="100%" />
+      <br /><sub><b>06 · Try Free in 10 Seconds</b> — Live Web Playground &amp; v2.4.0 Installer</sub>
     </td>
   </tr>
 </table>
@@ -180,7 +190,8 @@ npx tauri build
 │   ├── updater.rs                     # HTTPS checker + CNG SHA-256 verified updater
 │   └── win_input.rs                   # Hooks, UIA text-input probe & .ani shell swap
 ├── docs/
-│   ├── media/                         # Looping README GIFs & 1080×1080 preview MP4
+│   ├── media/                         # 1080×1080 preview MP4
+│   ├── promo/                         # 16:9 thumbnail & 6-slide showcase pack
 │   └── screenshots/                   # High-res stills & shell cursor preview
 ├── CHANGELOG.md                       # Full version history
 └── .github/workflows/pages.yml        # Automated GitHub Pages deploy
