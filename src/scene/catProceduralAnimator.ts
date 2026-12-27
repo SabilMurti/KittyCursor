@@ -1000,15 +1000,17 @@ export function createProceduralCatAnimator(root: THREE.Object3D): ProceduralCat
           dampRate = Math.max(dampRate, 20);
         }
         const headT = targets.get('Head');
+        // Tilt head UPWARD (mendangak) to music; only nod downward while actively typing on the 3D keyboard!
+        const danceHead = typingHold > 0.08 ? 0 : beatBounce;
         if (headT) {
-          headT.rx += beatBounce * 0.34 + typingTap * 0.10 + typingHold * 0.08;
+          headT.rx += -danceHead * 0.32 + typingTap * 0.10 + typingHold * 0.08;
           headT.rz += (typingSide * typingTap * 0.08) + Math.sin(elapsed * 9.5) * beatBounce * 0.22;
         }
         if (beatBounce > 0.02) {
           const sp1 = targets.get('Spine_01');
           const sp2 = targets.get('Spine_02');
-          if (sp1) sp1.rx += beatBounce * 0.10;
-          if (sp2) sp2.rx += beatBounce * 0.14;
+          if (sp1) sp1.rx -= danceHead * 0.08;
+          if (sp2) sp2.rx -= danceHead * 0.10;
           const tail1 = targets.get('Tail_01');
           const tail3 = targets.get('Tail_03');
           const bWag = Math.sin(elapsed * 9.5) * 0.32 * beatBounce;

@@ -3,6 +3,15 @@
 All notable changes to **KittyCursor** are documented in this file.
 Releases and Windows installers are available on [GitHub Releases](https://github.com/SabilMurti/KittyCursor/releases).
 
+## [2.4.1] — 2026-12-27
+
+### Fixed
+- **Music Beat Bounce head pitch:** Flipped `beatBounce` head and spine pitch upward (*mendangak*) instead of bowing downward (`headT.rx -= 0.32`, `sp1.rx -= 0.08`, `sp2.rx -= 0.10`), while preserving the downward nod strictly when actively typing on the 3D mini keyboard.
+
+### Added
+- **Web Playground direct latest installer download** (`Download v2.4.x` via allowlisted GitHub Releases API + `sessionStorage` cache + `/releases/latest` fallback).
+- **Search & Social SEO:** GitHub topics, OpenGraph/Twitter Large Card (`og-preview.png`), canonical URL, JSON-LD `SoftwareApplication`, `robots.txt`, `sitemap.xml`, and Google Search Console verification file.
+
 ## [2.4.0] — 2026-12-27
 
 ### Added
